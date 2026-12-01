@@ -28,6 +28,7 @@ jobs:
           - runner: macos-15
             asset: nice-dns-helper-macos-arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -69,6 +70,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             asset: nice-dns-gui-linux-arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -112,6 +114,7 @@ jobs:
     # Info.plist), and zipped with ditto as nice-dns-gui-macos-arm64.zip.
     name: build nice-dns-gui-macos-arm64
     runs-on: macos-15
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -145,6 +148,7 @@ jobs:
   release:
     needs: [build, build-gui, build-gui-macos]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
