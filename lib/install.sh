@@ -1972,6 +1972,18 @@ _nd_inst_gui_app() { printf '%s\n' "$HOME/Applications/nice-dns.app"; }
 _nd_inst_gui_dir() { printf '%s\n' "$(dirname "$(_nd_inst_source_dir)")/gui"; }
 _nd_inst_gui_desktop() { printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nice-dns.desktop"; }
 _nd_inst_gui_icon() { printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps/nice-dns.png"; }
+# _nd_inst_gui_icon_cache <hicolor dir>: another program may have left an
+# icon-theme.cache there. GTK trusts it while the theme dir is no newer, so
+# an icon added later is never found and the launcher shows a blank icon.
+# The cache is rebuilt; without the tool, the dir is touched so GTK drops it.
+_nd_inst_gui_icon_cache() {
+  local h="$1" t
+  [ -f "$h/icon-theme.cache" ] || return 0
+  for t in gtk-update-icon-cache gtk4-update-icon-cache; do
+    if command -v "$t" >/dev/null 2>&1; then "$t" -q -f -t "$h" >/dev/null 2>&1 && return 0; fi
+  done
+  touch "$h" 2>/dev/null || true
+}
 
 # _nd_inst_gui_note <reason> [tail]: the GUI was not installed; the tail is
 # what to do (default: reinstall with network, for a download that failed or
@@ -2101,6 +2113,7 @@ _nd_inst_publish_gui() {
   _nd_inst_gui_forget "$dir/.published.prev" "$bin" "$desk" "$icon"
   rm -f "$dir/.published.prev"
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$(dirname "$desk")" >/dev/null 2>&1 || true; fi
+  _nd_inst_gui_icon_cache "$(dirname "$(dirname "$(dirname "$icon")")")"
   # Published: the generation need not keep the tarball.
   rm -f "$tgz"
   ND_INST_GUI_BIN="$bin"
@@ -2207,6 +2220,7 @@ _nd_inst_gui_remove() {
     "$HOME/.local/share/applications/nice-dns.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/nice-dns.png"
   rm -rf "${dir:?}" "$(dirname "$dir")"/.gui.*
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$(dirname "$desk")" >/dev/null 2>&1 || true; fi
+  _nd_inst_gui_icon_cache "$(dirname "$(dirname "$(dirname "$(_nd_inst_gui_icon)")")")"
 }
 
 # nd_install_linux_prepare_images: builds unbound and pi-hole (and the hardened

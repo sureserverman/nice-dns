@@ -1080,6 +1080,42 @@ t_gui_launcher_under_xdg_data_home_is_removed_by_an_uninstall_without_it() {
   assert_no_path "$IP_HOME/.local/share/nice-dns" "nothing is left beside the source"
 }
 
+# Another program's icon-theme.cache in the user's hicolor hid the icon: GTK
+# trusts a cache no older than the theme dir, and it did not list nice-dns.
+t_gui_icon_refreshes_a_stale_user_icon_cache() {
+  local h extra
+  ip_gui_world
+  ip_gui_paths
+  h="$IP_HOME/.local/share/icons/hicolor"
+  mkdir -p "$h"
+  echo stale >"$h/icon-theme.cache"
+  touch -d '2026-01-01 00:00' "$h/icon-theme.cache" "$h"
+  extra="$IP_W/extra-bin"
+  mkdir -p "$extra"
+  # shellcheck disable=SC2016  # expanded by the stand-in
+  printf '#!/bin/sh\nprintf "gtk-update-icon-cache %%s\\n" "$*" >>"$FAKE_LOG"\n' >"$extra/gtk-update-icon-cache"
+  chmod 755 "$extra/gtk-update-icon-cache"
+  IP_PATH_EXTRA="$extra" ip_install install-deb haproxy
+  assert_rc 0 "$IP_RC" "the install: $IP_OUT"
+  assert_file "$IP_GUI_ICON" "the icon is published"
+  assert_eq 1 "$(grep -cxF "gtk-update-icon-cache -q -f -t $h" "$FAKE_LOG")" "the stale cache is rebuilt once"
+
+  ip_install install-deb uninstall
+  assert_rc 0 "$IP_RC" "the uninstall: $IP_OUT"
+  rm -f "$h/icon-theme.cache"
+  printf '%040d\n' 5 >"$FAKE/git_head"
+  ip_install install-deb haproxy
+  assert_rc 0 "$IP_RC" "the install without a cache: $IP_OUT"
+  assert_no_path "$h/icon-theme.cache" "no cache is made where there was none"
+
+  echo stale >"$h/icon-theme.cache"
+  touch -d '2026-01-01 00:00' "$h/icon-theme.cache" "$h"
+  printf '%040d\n' 6 >"$FAKE/git_head"
+  ip_install install-deb haproxy
+  assert_rc 0 "$IP_RC" "the install without the cache tool: $IP_OUT"
+  [ "$h" -nt "$h/icon-theme.cache" ] || fail "without the tool the theme dir is newer than the cache, so GTK drops it"
+}
+
 # ─────────── the macOS GUI's release asset (Sub-plan 7 Task 2.1) ───────────
 
 IP_GUI_MAC_URL=https://github.com/sureserverman/nice-dns/releases/download/v1.2.0/nice-dns-gui-macos-arm64.zip
