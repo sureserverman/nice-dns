@@ -1,4 +1,4 @@
-FROM alpine:3.21.3
+FROM alpine:3.24.4
 
 LABEL org.opencontainers.image.source="https://github.com/sureserverman/pi-hole-hardened"
 

@@ -287,7 +287,7 @@ t_hardened_base_needs_its_locked_alpine() {
     ) || exit 1
     (
       ri_env "$ep"
-      sed -i 's/^FROM alpine:3\.21\.3$/FROM alpine:3.22.0/' "$IP_TREE/pihole-hardened/base/Dockerfile"
+      sed -i 's/^FROM alpine:3\.24\.4$/FROM alpine:3.22.0/' "$IP_TREE/pihole-hardened/base/Dockerfile"
       ip_install "$ep"
       ri_refused "$ep" "a base Dockerfile that builds FROM another Alpine than the lock pins"
       assert_match 'alpine:3\.22\.0' "$IP_OUT" "$ep: it names what the Dockerfile asks for"

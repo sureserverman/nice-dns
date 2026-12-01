@@ -526,7 +526,7 @@ t_hardened_builds_its_base_from_the_tree() {
         assert_match "^podman build .*--from $os -t localhost/pi-hole-hardened-base:[^ ]+ pihole-hardened/base\$" "$(cat "$FAKE_LOG")" "$ep: the base is built from pihole-hardened/base on the pinned Alpine"
       else
         assert_match "^container image pull $os\$" "$(cat "$FAKE_LOG")" "$ep: the pinned Alpine is pulled by digest"
-        assert_match '^container image tag docker\.io/library/alpine@sha256:[0-9a-f]{64} alpine:3\.21\.3$' "$(cat "$FAKE_LOG")" "$ep: under the name the Dockerfile builds FROM"
+        assert_match '^container image tag docker\.io/library/alpine@sha256:[0-9a-f]{64} alpine:3\.24\.4$' "$(cat "$FAKE_LOG")" "$ep: under the name the Dockerfile builds FROM"
         assert_match '^container build .*-t pi-hole-hardened-base:[^ ]+ pihole-hardened/base$' "$(cat "$FAKE_LOG")" "$ep: the base is built from pihole-hardened/base"
       fi
       assert_eq "" "$(grep -E '^(podman pull|container image pull) [^@ ]+$' "$FAKE_LOG")" "$ep: nothing is pulled by a floating tag"
