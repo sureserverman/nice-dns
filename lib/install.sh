@@ -1565,6 +1565,52 @@ _nd_inst_hardened_base() {
 
 # ─────────────────────────── Linux ───────────────────────────────────────────
 
+# _nd_inst_version_at_least <floor> <have>: 0 when have is floor or newer.
+# GNU sort -V, the comparison the Podman, crun and netavark checks use.
+# Equal versions count as new enough. An empty have sorts first, so it is not.
+_nd_inst_version_at_least() {
+  printf '%s\n%s\n' "$1" "$2" | sort -V -C
+}
+
+# _nd_inst_podman_cve_affected <version>: 0 when <version> is inside
+# CVE-2026-94603 / GHSA-2cvf-wqm6-wr9g. From 4.4.0, podman run treats an image
+# that carries io.podman.annotations.checkpoint.runtime.name as a checkpoint
+# and then ignores --cap-drop and the other sandbox flags. Fixed in 5.8.8
+# (5.x) and 6.1.3 (6.x). The warning covers every version below 5.8.8, and
+# 6.0.0 up to but not including 6.1.3. It does not change the minimum
+# nice-dns accepts (5.3.0).
+_nd_inst_podman_cve_affected() {
+  local v="$1"
+  # 6.0.0 <= v < 6.1.3. 6.0.0 is not "below 5.8.8", so this range is its own check.
+  if _nd_inst_version_at_least 6.0.0 "$v" && ! _nd_inst_version_at_least 6.1.3 "$v"; then
+    return 0
+  fi
+  if ! _nd_inst_version_at_least 5.8.8 "$v"; then
+    return 0
+  fi
+  return 1
+}
+
+# _nd_inst_warn_podman_cve <version>: tell the operator when that Podman is
+# inside CVE-2026-94603, then return 0. The entrypoints run under set -e, so
+# a non-zero return would stop the install; this must not. No prompt, and no
+# upgrade: 5.3.0 is still enough for the quadlets.
+_nd_inst_warn_podman_cve() {
+  local v="$1"
+  _nd_inst_podman_cve_affected "$v" || return 0
+  echo "  ! Podman $v is affected by CVE-2026-94603 (GHSA-2cvf-wqm6-wr9g, critical, CVSS 10)." >&2
+  echo "    podman run honours an image annotation (io.podman.annotations.checkpoint.runtime.name)" >&2
+  echo "    that can override --cap-drop and the other sandbox flags. Versions below 5.8.8 are" >&2
+  echo "    affected, and so are 6.0.0 through 6.1.2. Fixed in 5.8.8 (5.x) and 6.1.3 (6.x)." >&2
+  echo "    The install continues. nice-dns's practical risk is low: it only pulls" >&2
+  echo "    digest-pinned, cosign-checked images, and it runs rootless, where this" >&2
+  echo "    checkpoint path is unavailable." >&2
+  echo "    Upgrade to 5.8.8 or newer, or to 6.1.3 or newer on Podman 6. On Ubuntu and Linux Mint," >&2
+  echo "    use ppa:sejug/podman, the archive this installer uses when it upgrades Podman:" >&2
+  echo "      sudo add-apt-repository -y ppa:sejug/podman && sudo apt-get update && sudo apt-get install -y podman" >&2
+  return 0
+}
+
 # nd_install_linux_host_prereqs: packages, Podman/crun versions, registries,
 # AppArmor, sysctl, subuid/subgid, cgroup delegation and linger. None of it
 # interrupts the running stack or host DNS.
@@ -1618,7 +1664,7 @@ EOF
   # persistent-podman.sh.
   local MIN_PODMAN="5.3.0" CUR_PODMAN MIN_CRUN="1.14.3" CUR_CRUN pkg
   CUR_PODMAN=$(podman --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' || echo "0.0.0")
-  if ! printf '%s\n%s\n' "$MIN_PODMAN" "$CUR_PODMAN" | sort -V -C; then
+  if ! _nd_inst_version_at_least "$MIN_PODMAN" "$CUR_PODMAN"; then
     echo "Podman $CUR_PODMAN < $MIN_PODMAN — upgrading via ppa:sejug/podman..."
     # The PPA, the packages it replaces and the diverted man page, then
     # podman and crun from it (deb/root-ops podman-upgrade).
@@ -1627,7 +1673,7 @@ EOF
     # ship every Ubuntu release / arch combo, and apt-get can return success
     # without changing the binary version (no candidate, version held, etc.).
     CUR_PODMAN=$(podman --version 2>/dev/null | grep -oP '\d+\.\d+\.\d+' || echo "0.0.0")
-    if ! printf '%s\n%s\n' "$MIN_PODMAN" "$CUR_PODMAN" | sort -V -C; then
+    if ! _nd_inst_version_at_least "$MIN_PODMAN" "$CUR_PODMAN"; then
       echo "ERROR: Podman is still at $CUR_PODMAN after the upgrade attempt." >&2
       echo "       nice-dns requires Podman >= $MIN_PODMAN (the .pod quadlet" >&2
       echo "       type was added in Podman 5.0). Check whether ppa:sejug/podman" >&2
@@ -1639,9 +1685,13 @@ EOF
     fi
   fi
 
+  # CVE-2026-94603 stays a warning. 5.3.0 is still enough for the quadlets,
+  # so a vulnerable Podman is named and the install goes on.
+  _nd_inst_warn_podman_cve "$CUR_PODMAN"
+
   # Ensure crun >= 1.14.3 (older versions reject OCI runtime-spec 1.2.x from Podman 5)
   CUR_CRUN=$(crun --version 2>/dev/null | grep -oP 'crun version \K\d+\.\d+(\.\d+)?' || echo "0.0.0")
-  if ! printf '%s\n%s\n' "$MIN_CRUN" "$CUR_CRUN" | sort -V -C; then
+  if ! _nd_inst_version_at_least "$MIN_CRUN" "$CUR_CRUN"; then
     echo "crun $CUR_CRUN < $MIN_CRUN — upgrading via ppa:sejug/podman..."
     nd_root_deb crun-upgrade
   fi
@@ -2812,7 +2862,7 @@ _nd_inst_linux_netavark_firewall_driver() {
   nv_ver=$(podman info --format '{{.Host.NetworkBackendInfo.Version}}' 2>/dev/null \
     | grep -oP '\d+\.\d+\.\d+' || echo "0.0.0")
   # netavark >= 1.9.0 has the nftables driver; leave Podman's default alone.
-  if printf '1.9.0\n%s\n' "$nv_ver" | sort -V -C; then
+  if _nd_inst_version_at_least 1.9.0 "$nv_ver"; then
     rm -f "$drop_in"
     return 0
   fi
