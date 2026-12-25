@@ -1607,3 +1607,62 @@ $(dt_dns_state)"
   done
   done
 }
+
+# CVE-2026-94603 / GHSA-2cvf-wqm6-wr9g. The minimum stays 5.3.0. Warn for
+# every version below 5.8.8, and for 6.0.0 through 6.1.2. 5.8.8 and later
+# 5.x, and 6.1.3 and later, are quiet.
+t_podman_cve_2026_94603_version_ranges() {
+  local v rc out
+  # shellcheck source=lib/install.sh
+  . "$NICE_DNS_ROOT/lib/install.sh"
+  assert_match 'MIN_PODMAN="5\.3\.0"' "$(awk '/^nd_install_linux_host_prereqs\(\)/,/^}/' "$NICE_DNS_ROOT/lib/install.sh")" "the minimum stays 5.3.0"
+  _nd_inst_version_at_least 5.3.0 5.3.0; rc=$?
+  assert_rc 0 "$rc" "5.3.0 meets the minimum"
+  _nd_inst_version_at_least 5.3.0 5.2.9; rc=$?
+  assert_rc 1 "$rc" "5.2.9 does not"
+  _nd_inst_version_at_least 5.8.8 5.8.10; rc=$?
+  assert_rc 0 "$rc" "5.8.10 is newer than 5.8.8"
+  _nd_inst_version_at_least 6.1.3 6.1.2; rc=$?
+  assert_rc 1 "$rc" "6.1.2 is older than 6.1.3"
+  _nd_inst_version_at_least 6.1.3 6.1.10; rc=$?
+  assert_rc 0 "$rc" "6.1.10 is newer than 6.1.3"
+  for v in 0.0.0 4.3.9 4.4.0 5.3.0 5.8.1 5.8.7 6.0.0 6.0.9 6.1.0 6.1.2; do
+    _nd_inst_podman_cve_affected "$v"; rc=$?
+    assert_rc 0 "$rc" "$v is inside CVE-2026-94603"
+  done
+  for v in 5.8.8 5.8.9 5.8.10 5.9.0 5.10.0 6.1.3 6.1.4 6.1.10 6.2.0 7.0.0; do
+    _nd_inst_podman_cve_affected "$v"; rc=$?
+    assert_rc 1 "$rc" "$v is outside CVE-2026-94603"
+  done
+  out="$(_nd_inst_warn_podman_cve 6.1.2 2>&1)"; rc=$?
+  assert_rc 0 "$rc" "the warning returns 0: $out"
+  assert_match 'Podman 6\.1\.2 is affected by CVE-2026-94603' "$out" "it names the version and the CVE"
+  assert_match 'GHSA-2cvf-wqm6-wr9g' "$out" "it names the advisory"
+  assert_match 'critical, CVSS 10' "$out" "it names the severity"
+  assert_match 'override --cap-drop' "$out" "it says what podman run ignores"
+  assert_match 'digest-pinned, cosign-checked' "$out" "it says why the practical risk is low"
+  assert_match 'ppa:sejug/podman' "$out" "it says how to upgrade on Ubuntu and Mint"
+  assert_not_match 'read -' "$(awk '/^_nd_inst_warn_podman_cve\(\)/,/^}/' "$NICE_DNS_ROOT/lib/install.sh")" "the warning does not prompt"
+  out="$(_nd_inst_warn_podman_cve 5.8.8 2>&1)"; rc=$?
+  assert_rc 0 "$rc" "5.8.8 is not fatal"
+  assert_eq "" "$out" "5.8.8 prints nothing"
+  out="$(_nd_inst_warn_podman_cve 6.1.3 2>&1)"; rc=$?
+  assert_rc 0 "$rc" "6.1.3 is not fatal"
+  assert_eq "" "$out" "6.1.3 prints nothing"
+  out="$(_nd_inst_warn_podman_cve 5.10.0 2>&1)"
+  assert_eq "" "$out" "a later 5.x prints nothing"
+  out="$(_nd_inst_warn_podman_cve 6.2.0 2>&1)"
+  assert_eq "" "$out" "a later 6.x prints nothing"
+}
+
+# The fixture's podman is 5.8.1: below 5.8.8, and already past 5.3.0. The
+# install warns and does not take the upgrade path.
+t_podman_cve_warning_does_not_stop_a_linux_install() {
+  ip_env install-deb
+  ip_install install-deb
+  assert_rc 0 "$IP_RC" "Podman 5.8.1 still installs: $IP_OUT"
+  assert_match 'Podman 5\.8\.1 is affected by CVE-2026-94603' "$IP_OUT" "the install names the running Podman"
+  assert_match 'ppa:sejug/podman' "$IP_OUT" "and how to upgrade it"
+  assert_not_match 'upgrading via ppa:sejug/podman' "$IP_OUT" "5.8.1 is not below 5.3.0, so Podman is not upgraded"
+  assert_eq "" "$(grep -E 'root-ops podman-upgrade( |$)' "$FAKE_LOG" || true)" "podman-upgrade does not run"
+}
