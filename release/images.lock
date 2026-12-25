@@ -49,7 +49,7 @@ image	proxy-haproxy	docker.io/sureserver/tor-haproxy	v2.21	sha256:b8c818282cf68c
 image	proxy-socat	docker.io/sureserver/tor-socat	v2.17	sha256:73bd8d71b9c7455e4e9dd26f411a39c5b6d99c2d0395b0e2ea150037e527b82f	linux/arm/v7,linux/amd64,linux/riscv64,linux/arm64	github.com/sureserverman/tor-socat@6112d37630ce413e6875334f6c3c69169a1b6020	v2.17	https://github.com/sureserverman/tor-socat/.github/workflows/main.yml@refs/tags/v
 image	unbound-base	docker.io/sureserver/hardened-unbound	v1.4.5	sha256:84c07933d94ef89697860649df617459c6bba60f1c327fcd8a2fe66008073f2b	linux/riscv64,linux/arm64,linux/amd64,linux/arm/v7	github.com/sureserverman/hardened-unbound@051a1e6dac01e222eba76d038bcd95c68924d3f8	v1.4.5	https://github.com/sureserverman/hardened-unbound/.github/workflows/main.yml@refs/tags/v
 image	pihole-base	docker.io/pihole/pihole	latest	sha256:30f803ad5dd60ff96cc0a63008a2e9271af481c1b0399a182192b2e91152c1f9	linux/amd64,linux/arm/v7,linux/arm64,linux/riscv64,linux/386,linux/arm/v6	upstream	2026-11-06	none
-image	hardened-os	docker.io/library/alpine	3.21.3	sha256:a8560b36e8b8210634f77d9f7f9efd7ffa463e380b75e2e74aff4511df3ef88c	linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/riscv64,linux/s390x	upstream	3.21.3	none
+image	hardened-os	docker.io/library/alpine	3.24.4	sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf	linux/amd64,linux/arm/v6,linux/arm/v7,linux/arm64,linux/386,linux/ppc64le,linux/riscv64,linux/s390x	upstream	3.24.4	none
 unpublished	hardened-base	docker.io/sureserver/pi-hole-hardened	not on Docker Hub (401, 2026-09-27); built from the nice-dns tree (pihole-hardened/base)
 provides	proxy-haproxy	route-listeners/1
 provides	proxy-haproxy	route-probe/1
