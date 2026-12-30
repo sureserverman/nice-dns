@@ -214,3 +214,28 @@ log records the path so you can find it weeks later.
   16:47) for the update check (`org.nice-dns.health-update`). launchd starts
   a calendar job on wake; `StartInterval` would miss the intervals spent
   asleep.
+
+## TLS 1.3 group probe
+
+`scripts/probe-tls-groups.sh` records the TLS 1.3 key-exchange group each
+DoT route negotiates. It is a manual check, separate from the minute
+observations above. OpenSSL 3.5, which the hardened Unbound image ships,
+offers the hybrid group `X25519MLKEM768` by default. The script runs
+`openssl s_client -connect <address>:<port> -servername <sni> -tls1_3 -brief`
+inside the Unbound container (the proxy images have no TLS client) for every
+row of `routes/providers.tsv`. The address is the one the platform adapters
+use for route probes: `127.0.0.1` in the pod on Linux, `172.31.240.252` on
+macOS. The SNI is that row's TLS name (`tor.cloudflare-dns.com`,
+`one.one.one.one`, `dns.quad9.net`).
+
+Each result row is `route`, the route id, the SNI, the negotiated group and
+`ok`, `warn` or `unreachable`. A hybrid name (ML-KEM or Kyber) is `ok`. A
+classical group such as `X25519` is `warn`: a warning on stderr, and the
+script still exits 0. It exits 1 when a route cannot be reached, and 2
+when the invocation is wrong or the route table cannot be read. One
+handshake waits `NICE_DNS_TLS_GROUP_DEADLINE` seconds (default 30).
+
+`scripts/probe-tls-groups.sh --parse` reads an `s_client` transcript on
+stdin and prints the group with no network. OpenSSL 3.5.10 prints
+`Negotiated TLS1.3 group: …` for a hybrid group and
+`Peer Temp Key: X25519, 253 bits` for classical X25519.
