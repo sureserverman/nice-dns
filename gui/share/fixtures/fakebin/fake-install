@@ -2,7 +2,8 @@
 # A fake installer for the terminal UI's tests: it touches nothing on the
 # host. It prints the step lines of a real install on stdout, asks for a
 # password on the terminal as sudo does (/dev/tty, no echo) when
-# NICE_DNS_FAKE_ASK is set, waits NICE_DNS_FAKE_SLEEP seconds in step 3, and
+# NICE_DNS_FAKE_ASK is set, waits NICE_DNS_FAKE_BEFORE seconds before it asks and NICE_DNS_FAKE_SLEEP
+# seconds in step 3, and
 # writes "done" to $NICE_DNS_FAKE_END at its very end. The word it was given
 # goes to $NICE_DNS_FAKE_WORD, never to its output. NICE_DNS_FAKE_FAIL=<n>
 # makes it stop in step n with exit 5.
@@ -17,12 +18,14 @@ step() {
 }
 step 1 prepare 'Prepare the new images'
 echo "fake-install: a line on stderr" >&2
+sleep "${NICE_DNS_FAKE_BEFORE:-0}"
 if [ -n "${NICE_DNS_FAKE_ASK:-}" ]; then
   printf '[sudo] password for user: ' >/dev/tty
   # With NICE_DNS_FAKE_ECHO the program leaves the echo as it found it.
   [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || old=$(stty -g </dev/tty)
   [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || stty -echo </dev/tty
-  IFS= read -r word </dev/tty
+  # As sudo: an end of input instead of an answer fails the step.
+  IFS= read -r word </dev/tty || { echo "sudo: no password was provided" >&2; exit 1; }
   [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || stty "$old" </dev/tty
   printf '\n' >/dev/tty
   printf '%s' "$word" >"$NICE_DNS_FAKE_WORD"

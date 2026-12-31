@@ -453,3 +453,59 @@ fn questions_fit() {
         }
     }
 }
+
+/// A new reading may add or remove rows above the selected one. The selection
+/// stays on its row, or goes to the first one when its row is gone.
+#[test]
+fn a_new_reading_does_not_move_the_selection_to_another_row() {
+    let view = |name: &str| model::classify(Some(0), &fixture(name));
+    let to = |a: &mut App, row: &str| {
+        for _ in 0..40 {
+            if ui::text(a, 80, 60).iter().any(|l| l.starts_with(" › ") && l.contains(row)) {
+                return;
+            }
+            press(a, KeyCode::Down);
+        }
+        panic!("no row {row}");
+    };
+    let selected = |a: &App, row: &str| ui::text(a, 80, 60).iter().any(|l| l.starts_with(" › ") && l.contains(row));
+    let mut app = app_with("status-installed.tsv", "");
+    for row in ["Tor bridges", "Check and repair automatically"] {
+        to(&mut app, row);
+        for f in ["status-down.tsv", "status-installed.tsv"] {
+            app.set_view(view(f));
+            assert!(selected(&app, row), "{row} after {f}: {:#?}", ui::text(&app, 80, 60));
+        }
+        // The same while another screen is open.
+        press(&mut app, KeyCode::Char('?'));
+        app.set_view(view("status-down.tsv"));
+        press(&mut app, KeyCode::Esc);
+        assert!(selected(&app, row), "{row} after another screen");
+        app.set_view(view("status-installed.tsv"));
+        for _ in 0..40 {
+            press(&mut app, KeyCode::Up);
+        }
+    }
+    press(&mut app, KeyCode::Char('s'));
+    to(&mut app, "Reinstall the stack");
+    app.set_view(view("status-update-available.tsv"));
+    assert!(selected(&app, "Reinstall the stack"));
+    for _ in 0..40 {
+        press(&mut app, KeyCode::Up);
+    }
+    to(&mut app, "Install the different version");
+    app.set_view(view("status-installed.tsv"));
+    assert!(selected(&app, "Tor proxy"), "its row is gone: {:#?}", ui::text(&app, 80, 60));
+}
+
+#[test]
+fn the_card_s_key_works_only_where_it_is_shown() {
+    for (open, works) in [(None, true), (Some('?'), true), (Some('s'), false), (Some('l'), false)] {
+        let mut app = app_with("status-down.tsv", "");
+        if let Some(c) = open {
+            press(&mut app, KeyCode::Char(c));
+        }
+        let want = if works { Effect::Run("restart") } else { Effect::None };
+        assert_eq!(press(&mut app, KeyCode::Char('R')), want, "{open:?}");
+    }
+}

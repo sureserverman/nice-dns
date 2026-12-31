@@ -216,8 +216,10 @@ fn on_a_terminal(s: &Scratch, args: &[&str], env: &[(&str, &str)]) -> (Child, Fi
     assert_eq!(rc, 0);
     // SAFETY: openpty just gave both, and nothing else owns them.
     let (master, side) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(t)) };
-    // SAFETY: a plain fcntl on a descriptor this test owns.
-    unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    for fd in [&master, &side] {
+        // SAFETY: a plain fcntl on a descriptor this test owns.
+        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
     let mut c = Command::new(env!("CARGO_BIN_EXE_nice-dns-tui"));
     c.args(args)
         .env("PATH", format!("{}:/usr/bin:/bin", s.at("bin")))
@@ -339,6 +341,42 @@ fn run_action_goes_on_when_nobody_reads_its_output() {
     drop((c.stdout.take(), c.stderr.take()));
     assert_eq!(c.wait().unwrap().code(), Some(0));
     assert_eq!(s.read("end"), "done\n");
+}
+
+/// Nobody can answer a question on a terminal that is gone: the action gets
+/// the end of input and ends by its own rules, it does not wait for ever.
+#[test]
+fn a_question_after_the_terminal_closed_does_not_hang() {
+    for sleep_first in ["0", "1"] {
+        let s = Scratch::new(&format!("noask-{sleep_first}"));
+        let env = [("NICE_DNS_FAKE_ASK", "1"), ("NICE_DNS_FAKE_BEFORE", sleep_first), ("NICE_DNS_FAKE_WORD", &s.at("word"))];
+        let (mut ui, mut m) = on_a_terminal(&s, &[], &env);
+        drawn_until(&mut m, "protected");
+        for k in [&b"s"[..], b"j", b"j", b"j", b"\r"] {
+            m.write_all(k).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drawn_until(&mut m, if sleep_first == "0" { "[sudo]" } else { "Restarting" });
+        drop(m);
+        let mut end = None;
+        until("end of the program", || {
+            end = ui.try_wait().unwrap();
+            end.is_some()
+        });
+        assert_eq!(end.unwrap().code(), Some(0), "asked {sleep_first} s after the start");
+    }
+}
+
+#[test]
+fn a_question_comes_into_sight_over_the_output() {
+    let mut a = app();
+    a.started("restart");
+    press(&mut a, KeyCode::Char('l'));
+    a.set_prompt(Some("[sudo] password for user: ".into()));
+    assert!(ui::text(&a, 80, 24).join("\n").contains("[sudo] password for user:"));
+    assert_eq!(press(&mut a, KeyCode::Char('q')), Effect::Type(b"q".to_vec()));
+    // The Backspace of some terminals.
+    assert_eq!(a.key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL)), Effect::Type(vec![0x7f]));
 }
 
 /// Each way out gives the terminal back: the earlier screen, the cursor, and

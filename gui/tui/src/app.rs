@@ -181,7 +181,7 @@ pub struct App {
     /// Which of the list's rows is selected.
     pub cursor: usize,
     /// The row selected on the status screen, while another one is open.
-    home: usize,
+    home: Option<String>,
     pub ask: Option<Ask>,
     /// The action that runs nothing here and says something instead:
     /// `open-admin` or `show-password-path`.
@@ -221,7 +221,7 @@ impl App {
             page: Page::Loading,
             screen: Screen::Status,
             cursor: 0,
-            home: 0,
+            home: None,
             ask: None,
             told: None,
             run: None,
@@ -231,8 +231,22 @@ impl App {
     }
 
     pub fn set_view(&mut self, v: View) {
+        let row = self.selected().map(|r| r.name);
         self.page = Page::Read(v);
-        self.cursor = self.cursor.min(self.rows().saturating_sub(1));
+        self.select(row.as_deref());
+    }
+
+    /// The selected row of the list on screen.
+    fn selected(&self) -> Option<Row> {
+        self.items().into_iter().filter_map(|i| if let Item::Row(r) = i { Some(r) } else { None }).nth(self.cursor)
+    }
+
+    /// Select the row `name`, by its name and not its place: a new reading adds
+    /// and removes rows, and enter must not meet another one. The first row
+    /// when it is gone.
+    fn select(&mut self, name: Option<&str>) {
+        let mut rows = self.items().into_iter().filter_map(|i| if let Item::Row(r) = i { Some(r.name) } else { None });
+        self.cursor = rows.position(|r| Some(r.as_str()) == name).unwrap_or(0);
     }
 
     /// The status of an installed stack, when the last reading gave one.
@@ -361,7 +375,7 @@ impl App {
 
     fn open(&mut self, to: Screen) {
         if self.screen == Screen::Status {
-            self.home = self.cursor;
+            self.home = self.selected().map(|r| r.name);
         }
         self.screen = to;
         self.cursor = 0;
@@ -377,7 +391,8 @@ impl App {
         }
         if self.screen != Screen::Status {
             self.screen = Screen::Status;
-            self.cursor = self.home.min(self.rows().saturating_sub(1));
+            let home = self.home.take();
+            self.select(home.as_deref());
         }
     }
 
@@ -431,7 +446,12 @@ impl App {
 
     pub fn set_prompt(&mut self, p: Option<String>) {
         if let Some(r) = self.run.as_mut().filter(|r| r.end.is_none()) {
-            r.prompt = p.map(|p| clean(&p));
+            let p = p.map(|p| clean(&p));
+            // A question shows itself: over the output nobody would see it.
+            if p.is_some() && r.prompt.is_none() && self.screen == Screen::Log {
+                self.screen = Screen::Running;
+            }
+            r.prompt = p;
         }
     }
 
@@ -552,6 +572,8 @@ impl App {
             KeyCode::Char(c) if asked && !ctrl => return Effect::Type(c.to_string().into_bytes()),
             KeyCode::Enter if asked => return Effect::Type(vec![b'\r']),
             KeyCode::Backspace if asked => return Effect::Type(vec![0x7f]),
+            // What some terminals send for it.
+            KeyCode::Char('h') if asked && ctrl => return Effect::Type(vec![0x7f]),
             KeyCode::Char('q') => self.ask_stop(),
             KeyCode::Char('l') if self.screen == Screen::Running => self.screen = Screen::Log,
             KeyCode::Char('l') | KeyCode::Esc | KeyCode::Left => self.screen = Screen::Running,
@@ -614,8 +636,8 @@ impl App {
             KeyCode::Char('?') => self.open(Screen::Help),
             KeyCode::Char('s') if installed => self.open(Screen::Settings),
             KeyCode::Char('r') if installed => return Effect::Run("health-run"),
-            KeyCode::Char(c) => {
-                // The card's own key, while the card is there.
+            KeyCode::Char(c) if matches!(self.screen, Screen::Status | Screen::Help) => {
+                // The card's own key, where it is shown.
                 if let Some(id) = self.problem().and_then(|p| p.fix).filter(|id| fix_key(id).is_some_and(|f| f.0 == c)) {
                     return self.choose(id);
                 }
@@ -627,8 +649,7 @@ impl App {
     }
 
     fn enter(&mut self) -> Effect {
-        let chosen = self.items().into_iter().filter_map(|i| if let Item::Row(r) = i { Some(r.target) } else { None }).nth(self.cursor);
-        match chosen {
+        match self.selected().map(|r| r.target) {
             Some(Target::Act(id)) => return self.choose(id),
             Some(Target::Checks(g)) => {
                 let first = self.status().map_or(0, |s| level::groups(s).iter().take_while(|x| x.kind != g).map(|x| x.rows.len()).sum());

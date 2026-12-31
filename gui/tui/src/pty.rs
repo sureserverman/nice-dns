@@ -20,8 +20,11 @@ use nice_dns_core::runner::{self, Event, Stream};
 /// How long the terminal's last words may take after the child ended.
 const DRAIN: Duration = Duration::from_millis(300);
 
-/// Our side of the child's terminal. Dropping it hangs the child up, so the
-/// owner keeps it until the child has ended.
+/// Ctrl-D.
+const END_OF_INPUT: u8 = 4;
+
+/// Our side of the child's terminal. The owner keeps it until the child has
+/// ended: the end of this program hangs the child up.
 pub struct Pty {
     master: File,
     /// The line on the terminal that has no end yet: a question.
@@ -38,9 +41,15 @@ impl Pty {
         Some(lock(&self.open_line).clone()).filter(|l| !l.trim().is_empty())
     }
 
+    /// The end of input as the answer to every question: there is nobody to
+    /// give one. sudo then fails at once, and the action by its own rules.
+    pub fn decline(&self) -> io::Result<()> {
+        self.write(&[END_OF_INPUT])
+    }
+
     /// Give the child what was typed. Nothing keeps it.
     pub fn write(&self, typed: &[u8]) -> io::Result<()> {
-        if typed.contains(&b'\r') {
+        if typed.iter().any(|b| matches!(*b, b'\r' | END_OF_INPUT)) {
             // Answered: the question goes before the child says anything new.
             lock(&self.open_line).clear();
         }

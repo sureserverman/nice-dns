@@ -147,9 +147,10 @@ fn run_action(id: &str) -> u8 {
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(q) = live.tty.prompt() {
                     say(io::stderr(), &q);
-                    // Nobody to answer: Ctrl-C, not a wait without end.
-                    let typed = pty::read_answer().map_or(vec![3], |a| format!("{a}\r").into_bytes());
-                    let _ = live.tty.write(&typed);
+                    let _ = match pty::read_answer() {
+                        Some(a) => live.tty.write(format!("{a}\r").as_bytes()),
+                        None => live.tty.decline(),
+                    };
                 }
             }
         }
@@ -245,8 +246,17 @@ fn run_screen() -> io::Result<()> {
         // The screen is gone, the action is not: hold its own terminal open
         // until it ends. Its output has no reader any more.
         say(io::stderr(), "nice-dns-tui: the action goes on; this ends when it does.");
-        while matches!(l.events.recv(), Ok(Event::Line(..))) {}
-        return Ok(());
+        loop {
+            match l.events.recv_timeout(Duration::from_millis(250)) {
+                Ok(Event::Line(..)) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    if l.tty.prompt().is_some() {
+                        let _ = l.tty.decline();
+                    }
+                }
+                Ok(_) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
     }
     r.and(restored)
 }
