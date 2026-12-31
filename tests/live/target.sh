@@ -136,6 +136,14 @@
 #                    NICE_DNS_FREEZE_MAX_SECS
 #   heal-route       undo fault-route (--mode tls-name|tls-control:
 #                    unbound-control reload, then the timer is stopped)
+#   ui-source        put a clean clone of --source-sha (HEAD only, from a git
+#                    bundle) at ~/.nice-dns-harness-ui/nice-dns, Linux only
+#   ui-session       a real terminal on the target (ssh -tt), on the caller's
+#                    own terminal, running one fixed command by --mode: ui
+#                    (nice-dns ui), install (from ui-source's clone),
+#                    uninstall, reinstall-none or reinstall-auto (the kept
+#                    source, --ui none or auto). sudo asks its questions there.
+#                    Exit: the command's own (2 also for a refusal here)
 #   transport-report read-only (Sub-plan 4 Task 2.3, BL-042): the running
 #                    route; cloudflare.com (signed), neverssl.com (unsigned)
 #                    and dnssec-failed.org through the client resolver and at
@@ -362,7 +370,7 @@ umask 077
 die() { printf 'target.sh: %s\n' "$*" >&2; exit 2; }
 
 TAB="$(printf '\t')"
-OPS='validate probe snapshot sever-upstream heal-upstream restore config health collect freeze-upstream thaw-upstream install-cell uninstall-cell quiesce-agents resume-agents build-proxy recreate-proxy install-controller fault-route heal-route controller-report thaw-on-request wedge-runtime heal-runtime bridges-refresh hold-bridge-refresh prune-generations install-agent set-tunables lifecycle-report watch-dns mark-state route-report route-apply route-onion arm-prepare arm-set capture-dns fault-network heal-network freeze-unbound thaw-unbound stop-proxy fresh-name command command-report freeze-service thaw-service pause-container unpause-container stop-container start-container crash-container stop-crash crash-report proxy-supervisor-lines mac-runtime-ssh mac-runtime-gui helper-report polkit-test-rule gui-report gui-session switch-report update-schedule cut-bridges restore-bridges transport-report'
+OPS='validate probe snapshot sever-upstream heal-upstream restore config health collect freeze-upstream thaw-upstream install-cell uninstall-cell quiesce-agents resume-agents build-proxy recreate-proxy install-controller fault-route heal-route controller-report thaw-on-request wedge-runtime heal-runtime bridges-refresh hold-bridge-refresh prune-generations install-agent set-tunables lifecycle-report watch-dns mark-state route-report route-apply route-onion arm-prepare arm-set capture-dns fault-network heal-network freeze-unbound thaw-unbound stop-proxy fresh-name command command-report freeze-service thaw-service pause-container unpause-container stop-container start-container crash-container stop-crash crash-report proxy-supervisor-lines mac-runtime-ssh mac-runtime-gui helper-report polkit-test-rule gui-report gui-session switch-report update-schedule cut-bridges restore-bridges transport-report ui-source ui-session'
 FAULT_ROUTES='cloudflare-onion cloudflare-exit quad9-exit'
 COMPONENTS='pi-hole unbound tor-haproxy tor-socat'
 UPSTREAM_COMPONENTS='tor-haproxy tor-socat'
@@ -422,12 +430,25 @@ if [ -n "$has_fa" ]; then
   [[ "$c_fa" =~ ^[1-9][0-9]{1,2}$ ]] && [ "$c_fa" -ge 30 ] && [ "$c_fa" -le 600 ] || die "--first-answer must be 30..600 (seconds)"
 fi
 case "$op" in install-cell|uninstall-cell) ;; command) [ -z "$i_hsha" ] || die "--hardened-sha is not valid for command" ;; *) [ -z "$i_cell$i_hsha" ] || die "--cell/--hardened-sha are only valid for install-cell, uninstall-cell and command" ;; esac
-case "$op" in install-cell|uninstall-cell|build-proxy|install-controller|install-agent|arm-prepare|command) ;; *) [ -z "$i_sha" ] || die "--source-sha is only valid for install-cell, uninstall-cell, build-proxy, install-controller, install-agent, arm-prepare and command" ;; esac
+case "$op" in install-cell|uninstall-cell|build-proxy|install-controller|install-agent|arm-prepare|command|ui-source) ;; *) [ -z "$i_sha" ] || die "--source-sha is only valid for install-cell, uninstall-cell, build-proxy, install-controller, install-agent, arm-prepare, command and ui-source" ;; esac
 case "$op" in fault-route|heal-route|route-apply) ;; *) [ -z "$i_route" ] || die "--route is only valid for fault-route, heal-route and route-apply" ;; esac
-case "$op" in install-controller|set-tunables|arm-set|command|polkit-test-rule|gui-session|fault-route|heal-route) ;; *) [ -z "$i_mode" ] || die "--mode is only valid for install-controller, set-tunables, arm-set, command, polkit-test-rule, gui-session, fault-route and heal-route" ;; esac
+case "$op" in install-controller|set-tunables|arm-set|command|polkit-test-rule|gui-session|ui-session|fault-route|heal-route) ;; *) [ -z "$i_mode" ] || die "--mode is only valid for install-controller, set-tunables, arm-set, command, polkit-test-rule, gui-session, ui-session, fault-route and heal-route" ;; esac
 if [ "$op" = fault-route ] || [ "$op" = heal-route ]; then case "$i_mode" in ''|tls-name|tls-control) ;; *) die "$op takes only --mode tls-name|tls-control" ;; esac; fi
 if [ "$op" = polkit-test-rule ]; then case "$i_mode" in add|remove) ;; *) die "polkit-test-rule needs --mode add|remove" ;; esac; fi
 if [ "$op" = gui-session ]; then case "$i_mode" in screenshot|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running) ;; *) die "gui-session needs --mode screenshot|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running" ;; esac; fi
+if [ "$op" = ui-session ]; then
+  # shellcheck disable=SC2016 # $HOME expands on the target
+  case "$i_mode" in
+    ui) UI_CMD='"$HOME/.local/bin/nice-dns" ui' ;;
+    install) UI_CMD='bash "$HOME/.nice-dns-harness-ui/nice-dns/nice-dns" install' ;;
+    uninstall) UI_CMD='"$HOME/.local/bin/nice-dns" uninstall' ;;
+    reinstall-none|reinstall-auto) UI_CMD='"$HOME/.local/bin/nice-dns" reinstall --local --ui '"${i_mode#reinstall-}" ;;
+    *) die "ui-session needs --mode ui|install|uninstall|reinstall-none|reinstall-auto" ;;
+  esac
+fi
+if [ "$op" = ui-source ]; then
+  [[ "$i_sha" =~ ^[0-9a-f]{40}$ ]] && [ "$(git -C "$ND_CHECKOUT" rev-parse HEAD)" = "$i_sha" ] || die "ui-source needs --source-sha to be HEAD"
+fi
 case "$op" in arm-prepare) [[ "$i_ptag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || die "arm-prepare needs --proxy-tag vN[.N]" ;; *) [ -z "$i_ptag" ] || die "--proxy-tag is only valid for arm-prepare" ;; esac
 if [ "$op" = arm-set ]; then case "$i_mode" in baseline|candidate) ;; *) die "arm-set needs --mode baseline|candidate" ;; esac; fi
 if [ "$op" = arm-prepare ]; then
@@ -733,6 +754,7 @@ build_payload() {
   if [ "$op" = command ] && [ -n "$i_sha" ]; then
     if [ "$i_mode" = install-git ]; then git_bundle || return 1; else source_bundle || return 1; fi
   fi
+  if [ "$op" = ui-source ]; then git_bundle || return 1; fi
   if [ "$op" = build-proxy ]; then proxy_bundle || return 1; fi
   case "$op" in install-cell|uninstall-cell) [ -z "$i_hsha" ] || hardened_bundle || return 1 ;; esac
   remote_script
@@ -2549,7 +2571,32 @@ case "$NICE_DNS_OP" in
       printf 'gui_desktop\tabsent\n'
     fi
     if [ -f "$dd/icons/hicolor/256x256/apps/nice-dns.png" ]; then printf 'gui_icon\tpresent\n'; else printf 'gui_icon\tabsent\n'; fi
-    if [ -d "$HOME/.local/share/nice-dns/gui" ]; then printf 'gui_dir\tpresent\n'; else printf 'gui_dir\tabsent\n'; fi ;;
+    if [ -d "$HOME/.local/share/nice-dns/gui" ]; then printf 'gui_dir\tpresent\n'; else printf 'gui_dir\tabsent\n'; fi
+    # The terminal UI, the helper, the session files and GTK, for a machine
+    # without a desktop (tests/live/ui-headless.sh).
+    printf 'ui\t%s\n' "$("$HOME/.local/bin/nice-dns" status --tsv </dev/null 2>/dev/null | awk -F '\t' '$1 == "install" && $2 == "ui" { print $3 }')"
+    b="$HOME/.local/bin/nice-dns-tui"
+    if [ -x "$b" ]; then
+      printf 'tui_bin\tpresent\ntui_version\t%s\ntui_sha256\t%s\n' "$("$b" --version </dev/null 2>/dev/null || echo unknown)" "$(sha256sum "$b" </dev/null | cut -d' ' -f1)"
+      o=$("$b" --check </dev/null 2>&1); r=$?
+      printf 'tui_check_exit\t%s\ntui_check\t%s\n' "$r" "$(printf '%s\n' "$o" | head -n 1 | tr '\t' ' ')"
+    else
+      printf 'tui_bin\tabsent\n'
+    fi
+    if [ -e /usr/libexec/nice-dns-helper ]; then printf 'helper\tpresent\n'; else printf 'helper\tabsent\n'; fi
+    n=0; for f in /usr/share/xsessions/*.desktop /usr/share/wayland-sessions/*.desktop; do [ -e "$f" ] && n=$((n + 1)); done
+    printf 'session_files\t%s\n' "$n"
+    printf 'gtk_packages\t%s\n' "$(dpkg -l 'libgtk-4*' 'libadwaita-1*' 2>/dev/null | grep -c '^ii')"
+    printf 'tui_running\t%s\n' "$(pgrep -x -u "$(id -u)" nice-dns-tui | grep -c .)" ;;
+  ui-source)
+    [ "$plat" = linux ] || { echo "ui-source is Linux only" >&2; exit 2; }
+    [ -s "${ND_GIT_BUNDLE:-}" ] || { echo "ui-source without the nice-dns bundle" >&2; exit 2; }
+    trap 'rm -f "$ND_GIT_BUNDLE"' EXIT
+    w="$HOME/.nice-dns-harness-ui"
+    rm -rf "$w"; mkdir "$w" || exit 1
+    git -c advice.detachedHead=false clone -q "$ND_GIT_BUNDLE" "$w/nice-dns" </dev/null || exit 1
+    [ "$(git -C "$w/nice-dns" rev-parse HEAD)" = "$NICE_DNS_SOURCE_SHA" ] || { echo "the bundle's HEAD is not $NICE_DNS_SOURCE_SHA" >&2; exit 2; }
+    printf 'ui_source\t%s\n' "$NICE_DNS_SOURCE_SHA" ;;
   gui-session)
     # A GUI hook in the user's graphical session (Sub-plan 6 Task 2.3):
     # systemd-run --user gives it the user manager's DISPLAY and XAUTHORITY.
@@ -2798,7 +2845,7 @@ case "$op" in
     # 1 = collect.sh wrote rows with failed attempts; 2 = refused (nothing sent
     # or nothing written); anything else (ssh 255, ...) = the operation failed.
     case $? in 0) exit 0 ;; 1) exit 3 ;; 2) exit 2 ;; *) exit 1 ;; esac ;;
-  sever-upstream|heal-upstream|restore|freeze-upstream|thaw-upstream|install-cell|uninstall-cell|quiesce-agents|resume-agents|build-proxy|recreate-proxy|install-controller|fault-route|heal-route|thaw-on-request|wedge-runtime|heal-runtime|bridges-refresh|hold-bridge-refresh|prune-generations|install-agent|set-tunables|mark-state|route-apply|route-onion|arm-prepare|arm-set|capture-dns|fault-network|heal-network|freeze-unbound|thaw-unbound|stop-proxy|command|freeze-service|thaw-service|pause-container|unpause-container|stop-container|start-container|crash-container|stop-crash|mac-runtime-ssh|mac-runtime-gui|polkit-test-rule|gui-session|update-schedule|cut-bridges|restore-bridges)
+  sever-upstream|heal-upstream|restore|freeze-upstream|thaw-upstream|install-cell|uninstall-cell|quiesce-agents|resume-agents|build-proxy|recreate-proxy|install-controller|fault-route|heal-route|thaw-on-request|wedge-runtime|heal-runtime|bridges-refresh|hold-bridge-refresh|prune-generations|install-agent|set-tunables|mark-state|route-apply|route-onion|arm-prepare|arm-set|capture-dns|fault-network|heal-network|freeze-unbound|thaw-unbound|stop-proxy|command|freeze-service|thaw-service|pause-container|unpause-container|stop-container|start-container|crash-container|stop-crash|mac-runtime-ssh|mac-runtime-gui|polkit-test-rule|gui-session|update-schedule|cut-bridges|restore-bridges|ui-source)
     state_dir
     [ -f "$STATE/snapshot.tsv" ] && [ -f "$STATE/receipt.tsv" ] \
       || die "no restore snapshot for $alias_ in this run; run 'target.sh snapshot $alias_' first"
@@ -2828,6 +2875,21 @@ case "$op" in
     fi
     log_op "$rc"
     [ "$rc" -eq 0 ] || exit 1 ;;
+  ui-session)
+    # Interactive: this process's own terminal goes to the command. The checks
+    # every other mutation makes come first.
+    state_dir
+    [ -f "$STATE/snapshot.tsv" ] && [ -f "$STATE/receipt.tsv" ] \
+      || die "no restore snapshot for $alias_ in this run; run 'target.sh snapshot $alias_' first"
+    [ -t 0 ] && [ -t 1 ] || die "ui-session needs a terminal"
+    [ "$T_PLATFORM" = linux ] || die "ui-session is Linux only"
+    preconnect_guards
+    probe_identity probe
+    [ "$(kv machine_id "$(cat "$STATE/receipt.tsv")")" = "$PROBE_MID" ] || die "$alias_ is not the machine of the snapshot"
+    # shellcheck disable=SC2029 # UI_CMD is one of the fixed commands above
+    ssh -tt "${SSH_OPTS[@]}" "$T_SSH" "$UI_CMD"; rc=$?
+    log_op "$rc"
+    exit "$rc" ;;
   # An operation in OPS with no route here would otherwise do nothing and
   # exit 0 (live 2026-11-11: switch-report and update-schedule).
   *) die "operation '$op' has no local route in target.sh" ;;

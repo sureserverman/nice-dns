@@ -1,0 +1,83 @@
+# Receipt manifest: ui-headless (2026-12-31 terminal UI plan, Task 3.1). Parsed as data by tests/reports/verify.sh (never sourced).
+# Rows (tab-separated):
+#   scenario  <id>  per-cell|global  <meaning>
+#   content   <id>  <ERE>                    the scenario's artifact has a line matching ERE
+# One observed Linux cell: a machine without a desktop, driven over ssh.
+scenario	UH-INSTALL	per-cell	nice-dns install on a server without a desktop, sudo answered in a terminal: the terminal UI is the lock's; no window, launcher, icon, helper or GTK; DNS answers
+scenario	UH-RESTART	per-cell	nice-dns ui in an 80x24 pane over ssh: the restart chosen in it restarted the proxy; DNS answers
+scenario	UH-REINSTALL	per-cell	the reinstall chosen in it, sudo's prompt answered in it, made a new generation; DNS answers
+scenario	UH-CUT	per-cell	the ssh connection cut in step 3: the reinstall went on to a new generation; no program left running
+scenario	UH-CHOICE	per-cell	reinstall --ui none removed the terminal UI; --ui auto brought it back
+scenario	UH-UNINSTALL	per-cell	nice-dns uninstall removed the program and gave host DNS back
+scenario	UH-FINAL	per-cell	nice-dns install after the uninstall put the terminal UI and the stack back
+content	UH-INSTALL	^ui	terminal$
+content	UH-INSTALL	^tui_bin	present$
+content	UH-INSTALL	^tui_check_exit	0$
+content	UH-INSTALL	^gui_bin	absent$
+content	UH-INSTALL	^gui_desktop	absent$
+content	UH-INSTALL	^gui_icon	absent$
+content	UH-INSTALL	^helper	absent$
+content	UH-INSTALL	^gtk_packages	0$
+content	UH-INSTALL	^resolves	yes$
+content	UH-INSTALL	^result	pass$
+content	UH-INSTALL	^sudo_asked	1$
+content	UH-RESTART	^ui	terminal$
+content	UH-RESTART	^tui_bin	present$
+content	UH-RESTART	^tui_check_exit	0$
+content	UH-RESTART	^gui_bin	absent$
+content	UH-RESTART	^gui_desktop	absent$
+content	UH-RESTART	^gui_icon	absent$
+content	UH-RESTART	^helper	absent$
+content	UH-RESTART	^gtk_packages	0$
+content	UH-RESTART	^resolves	yes$
+content	UH-RESTART	^result	pass$
+content	UH-RESTART	^proxy_restarted	yes$
+content	UH-REINSTALL	^ui	terminal$
+content	UH-REINSTALL	^tui_bin	present$
+content	UH-REINSTALL	^tui_check_exit	0$
+content	UH-REINSTALL	^gui_bin	absent$
+content	UH-REINSTALL	^gui_desktop	absent$
+content	UH-REINSTALL	^gui_icon	absent$
+content	UH-REINSTALL	^helper	absent$
+content	UH-REINSTALL	^gtk_packages	0$
+content	UH-REINSTALL	^resolves	yes$
+content	UH-REINSTALL	^result	pass$
+content	UH-REINSTALL	^new_generation	yes$
+content	UH-CUT	^ui	terminal$
+content	UH-CUT	^tui_bin	present$
+content	UH-CUT	^tui_check_exit	0$
+content	UH-CUT	^gui_bin	absent$
+content	UH-CUT	^gui_desktop	absent$
+content	UH-CUT	^gui_icon	absent$
+content	UH-CUT	^helper	absent$
+content	UH-CUT	^gtk_packages	0$
+content	UH-CUT	^resolves	yes$
+content	UH-CUT	^result	pass$
+content	UH-CUT	^cut_in_step	3$
+content	UH-CUT	^new_generation	yes$
+content	UH-CUT	^tui_running	0$
+content	UH-CHOICE	^ui	terminal$
+content	UH-CHOICE	^tui_bin	present$
+content	UH-CHOICE	^tui_check_exit	0$
+content	UH-CHOICE	^gui_bin	absent$
+content	UH-CHOICE	^gui_desktop	absent$
+content	UH-CHOICE	^gui_icon	absent$
+content	UH-CHOICE	^helper	absent$
+content	UH-CHOICE	^gtk_packages	0$
+content	UH-CHOICE	^resolves	yes$
+content	UH-CHOICE	^result	pass$
+content	UH-CHOICE	^none_tui_bin	absent$
+content	UH-UNINSTALL	^tui_bin	absent$
+content	UH-UNINSTALL	^helper	absent$
+content	UH-UNINSTALL	^resolves	yes$
+content	UH-UNINSTALL	^result	pass$
+content	UH-FINAL	^ui	terminal$
+content	UH-FINAL	^tui_bin	present$
+content	UH-FINAL	^tui_check_exit	0$
+content	UH-FINAL	^gui_bin	absent$
+content	UH-FINAL	^gui_desktop	absent$
+content	UH-FINAL	^gui_icon	absent$
+content	UH-FINAL	^helper	absent$
+content	UH-FINAL	^gtk_packages	0$
+content	UH-FINAL	^resolves	yes$
+content	UH-FINAL	^result	pass$
