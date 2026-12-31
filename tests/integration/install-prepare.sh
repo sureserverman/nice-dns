@@ -150,6 +150,24 @@ EOF
   done
 }
 
+# A new Ubuntu Server's package lists lack `universe`, where podman is, until
+# someone refreshes them (live 2026-12-31).
+t_old_package_lists_are_refreshed_once() {
+  (
+    ip_env install-deb
+    ip_run "$IP_TREE/install-deb.sh"
+    assert_rc 0 "$IP_RC" "good lists: $IP_OUT"
+    assert_eq 1 "$(grep -c '^sudo apt-get install .* git podman ' "$FAKE_LOG")" "good lists: asked once"
+    assert_eq 0 "$(printf '%s\n' "$IP_OUT" | grep -c 'Refreshing the package lists')" "good lists: no refresh"
+  ) || exit 1
+  ip_env install-deb
+  : >"$FAKE/apt_stale"
+  ip_run "$IP_TREE/install-deb.sh"
+  assert_rc 0 "$IP_RC" "old lists: the install goes on: $IP_OUT"
+  assert_eq "install update install" "$(sed -n '/^sudo apt-get install .* git podman /,$p' "$FAKE_LOG" | grep -oE '^sudo apt-get (install|update)' | cut -d' ' -f3 | head -n 3 | paste -sd' ' -)" "it refreshes, then asks again"
+  assert_match 'Refreshing the package lists' "$IP_OUT" "and says so"
+}
+
 t_prepare_manifest_is_owned_and_complete() {
   local ep
   ip_select

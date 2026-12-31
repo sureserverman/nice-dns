@@ -70,6 +70,14 @@ l="$me"; for a in "$@"; do l="$l $a"; done
 # brew's offline mode is part of what an install asks for: log it.
 [ "$me" = brew ] && [ "${HOMEBREW_NO_AUTO_UPDATE:-}" = 1 ] && l="HOMEBREW_NO_AUTO_UPDATE=1 $l"
 printf '%s\n' "$l" >>"$FAKE_LOG"
+# $FAKE/apt_stale: package lists without podman, until an update that follows
+# the refused install (one before it is the PPA repair's, on a host with it).
+if [ -f "$FAKE/apt_stale" ]; then
+  case "$l" in
+    "sudo apt-get update"*) [ ! -s "$FAKE/apt_stale" ] || rm -f "$FAKE/apt_stale" ;;
+    "sudo apt-get install"*" podman "*) echo refused >"$FAKE/apt_stale"; echo "E: Unable to locate package podman" >&2; exit 100 ;;
+  esac
+fi
 # Switchable failure: a line of $FAKE/fail is an ERE matched against the call.
 if [ -s "$FAKE/fail" ] && printf '%s\n' "$l" | grep -Eq -f "$FAKE/fail"; then
   echo "$me: injected failure" >&2; exit 1

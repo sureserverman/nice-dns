@@ -222,7 +222,17 @@ v_host_packages() {
   # network create dnsnet` fails with "netavark: not found". bind9-dnsutils
   # is the host's dig: the install's readiness wait and the controller's
   # observations query the stack with it.
-  _r apt-get install -yq --no-install-recommends git podman netavark aardvark-dns catatonit bind9-dnsutils
+  #
+  # The lists are refreshed only when they do not do: a new Ubuntu Server's
+  # lack `universe`, where podman is, and old ones name files the archive has
+  # dropped.
+  local pkgs='git podman netavark aardvark-dns catatonit bind9-dnsutils'
+  # shellcheck disable=SC2086  # one word per package
+  if ! _r apt-get install -yq --no-install-recommends $pkgs; then
+    echo "▸ Refreshing the package lists, then trying again"
+    _r apt-get update -q
+    _r apt-get install -yq --no-install-recommends $pkgs
+  fi
 }
 
 # podman-upgrade: podman and crun from the sejug/podman PPA, when the
