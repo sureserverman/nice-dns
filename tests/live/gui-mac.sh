@@ -12,8 +12,8 @@
 #                   ~/Applications/nice-dns.app is there, signed, with no
 #                   quarantine; its --check in the gui domain exits 0 and names
 #                   the generation
-#   gm_screenshot   in the gui domain, --screenshot writes a PNG; the run
-#                   fetches it
+#   gm_screenshot   in the gui domain, --screenshot writes the page and
+#                   Settings as PNGs; the run fetches them
 #   gm_restart      --run-action restart --exit returns 0; DNS answers
 #   gm_bridges      --run-action bridges-off --exit, then bridges-on, each
 #                   returns 0 with DNS answering after; the target ends with
@@ -36,7 +36,7 @@ gm_plan() {
   cat <<'EOF'
 gm_before        snapshot the target, record its proxy as the cell
 gm_install       nice-dns install from a clone of HEAD: ~/Applications/nice-dns.app is installed, signed, without quarantine; --check in the gui domain exits 0 naming the generation
-gm_screenshot    NiceDNSGUI --screenshot in the gui domain writes a PNG; the run fetches it
+gm_screenshot    NiceDNSGUI --screenshot in the gui domain writes the page and Settings as PNGs; the run fetches them
 gm_restart       NiceDNSGUI --run-action restart --exit in the gui domain returns 0; DNS answers
 gm_bridges       --run-action bridges-off --exit then bridges-on, each returns 0 with DNS answering after
 gm_open          open -a ~/Applications/nice-dns.app leaves a running NiceDNSGUI, which is then quit
@@ -56,7 +56,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     for o in snapshot lifecycle-report command gui-report gui-session; do
       case " $ops " in *" $o "*) ;; *) echo "dry run: target.sh has no operation $o" >&2; exit 1 ;; esac
     done
-    for m in screenshot restart bridges-off bridges-on open launch running; do
+    for m in screenshot screenshot-settings restart bridges-off bridges-on open launch running; do
       grep -q "gui-session needs --mode .*$m" "$here/target.sh" || { echo "dry run: gui-session has no mode $m" >&2; exit 1; }
     done
     # shellcheck disable=SC2016 # a literal line of target.sh, matched as written
@@ -225,19 +225,28 @@ gm_install_step() {
 
 gm_install() { gm_install_step "$1" "$2" install; }
 
+# gm_picture <alias> <mode> <file>: one picture, fetched and checked.
+gm_picture() {
+  local a="$1" d l png
+  d="$(il_dir "$a")"; l="$d/session-$2.log"; png="$d/$3"
+  gm_session "$a" "$2" || fail "gui-session $2: $(tail -n 5 "$d/ops.log")"
+  assert_eq 0 "$(gm_kv "$l" gui_exit)" "$2 exits 0: $(grep '^out	' "$l" | tail -n 3)"
+  gm_kv "$l" png_base64 | base64 -d >"$png" || fail "the PNG of $2 did not decode"
+  assert_eq "$(gm_kv "$l" png_sha256)" "$(sha256sum "$png" | cut -d' ' -f1)" "the fetched PNG of $2 is the one written"
+  assert_match '^PNG image data' "$(file -b "$png")" "$2 wrote a PNG"
+  [ "$(stat -c %s "$png")" -gt 10000 ] || fail "the PNG of $2 is only $(stat -c %s "$png") bytes"
+}
+
 gm_screenshot() {
-  local a="$2" d l png
-  d="$(il_dir "$a")"; l="$d/session-screenshot.log"
+  local a="$2" d l s
+  d="$(il_dir "$a")"; l="$d/session-screenshot.log"; s="$d/session-screenshot-settings.log"
   gm_require "$a" gm_install
-  gm_session "$a" screenshot || fail "gui-session screenshot: $(tail -n 5 "$d/ops.log")"
-  assert_eq 0 "$(gm_kv "$l" gui_exit)" "--screenshot exits 0: $(grep '^out	' "$l" | tail -n 3)"
-  png="$d/gui-mac.png"
-  gm_kv "$l" png_base64 | base64 -d >"$png" || fail "the PNG did not decode"
-  assert_eq "$(gm_kv "$l" png_sha256)" "$(sha256sum "$png" | cut -d' ' -f1)" "the fetched PNG is the one written"
-  assert_match '^PNG image data' "$(file -b "$png")" "it is a PNG"
-  [ "$(stat -c %s "$png")" -gt 10000 ] || fail "the PNG is only $(stat -c %s "$png") bytes"
-  printf 'gui_exit\t%s\npng_size\t%s\npng_sha256\t%s\npng_file\tgui-mac.png\nresult\tpass\n' \
-    "$(gm_kv "$l" gui_exit)" "$(gm_kv "$l" png_size)" "$(gm_kv "$l" png_sha256)" >"$d/gm-screenshot.tsv"
+  gm_picture "$a" screenshot gui-mac.png
+  gm_picture "$a" screenshot-settings gui-mac-settings.png
+  assert_ne "$(gm_kv "$l" png_sha256)" "$(gm_kv "$s" png_sha256)" "Settings is not the page's picture"
+  printf 'gui_exit\t%s\npng_size\t%s\npng_sha256\t%s\npng_file\tgui-mac.png\nsettings_exit\t%s\nsettings_sha256\t%s\nsettings_file\tgui-mac-settings.png\nresult\tpass\n' \
+    "$(gm_kv "$l" gui_exit)" "$(gm_kv "$l" png_size)" "$(gm_kv "$l" png_sha256)" \
+    "$(gm_kv "$s" gui_exit)" "$(gm_kv "$s" png_sha256)" >"$d/gm-screenshot.tsv"
 }
 
 gm_restart() {
@@ -353,7 +362,7 @@ gm_receipt() {
     fi
     n=$((n + 1))
     printf 'cell\t%s\t%s\t%s\t%s\t%s\tobserved\n' "${cell%%/*}" "$(printf '%s' "$cell" | cut -d/ -f2)" "${cell##*/}" "$a" "$gen" >>"$r"
-    cp "$d/gui-mac.png" "$out/cells/$key/gui-mac.png"
+    cp "$d/gui-mac.png" "$d/gui-mac-settings.png" "$out/cells/$key/"
     for id in GM-INSTALL:gm-install.tsv GM-SCREENSHOT:gm-screenshot.tsv GM-RESTART:gm-restart.tsv GM-BRIDGES:gm-bridges.tsv GM-OPEN:gm-open.tsv GM-UNINSTALL:gm-uninstall.tsv GM-FINAL:gm-final.tsv; do
       f="${id#*:}"
       cp "$d/$f" "$out/cells/$key/$f"

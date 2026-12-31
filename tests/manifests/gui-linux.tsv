@@ -6,7 +6,7 @@
 # verified release asset, it runs in the user's session, and an uninstall
 # removes it.
 scenario	GL-INSTALL	per-cell	nice-dns install puts nice-dns-gui, its launcher and its icon on the host; --check exits 0 naming the generation
-scenario	GL-SCREENSHOT	per-cell	nice-dns-gui --screenshot in the user's graphical session writes the PNG the run fetched
+scenario	GL-SCREENSHOT	per-cell	nice-dns-gui --screenshot in the user's graphical session writes the PNGs of the page and of Settings the run fetched
 scenario	GL-RESTART	per-cell	nice-dns-gui --run-action restart --exit in the session returns 0 and DNS answers
 scenario	GL-UPDATE-CHECK	per-cell	nice-dns-gui --run-action update-check --exit in the session returns 0 or 10
 scenario	GL-UNINSTALL	per-cell	nice-dns uninstall removes the program, the launcher, the icon and the GUI's files
@@ -19,6 +19,9 @@ content	GL-INSTALL	^result	pass$
 content	GL-SCREENSHOT	^gui_exit	0$
 content	GL-SCREENSHOT	^png_sha256	[0-9a-f]{64}$
 content	GL-SCREENSHOT	^png_file	gui-linux\.png$
+content	GL-SCREENSHOT	^settings_exit	0$
+content	GL-SCREENSHOT	^settings_sha256	[0-9a-f]{64}$
+content	GL-SCREENSHOT	^settings_file	gui-linux-settings\.png$
 content	GL-RESTART	^gui_exit	0$
 content	GL-RESTART	^resolves	yes$
 content	GL-RESTART	^result	pass$

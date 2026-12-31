@@ -6,7 +6,7 @@
 # ~/Applications from the verified release asset, it runs in the owner's gui
 # domain, and an uninstall removes it.
 scenario	GM-INSTALL	per-cell	nice-dns install puts ~/Applications/nice-dns.app on the Mac, signed and without quarantine; --check exits 0 naming the generation
-scenario	GM-SCREENSHOT	per-cell	NiceDNSGUI --screenshot in the gui domain writes the PNG the run fetched
+scenario	GM-SCREENSHOT	per-cell	NiceDNSGUI --screenshot in the gui domain writes the PNGs of the page and of Settings the run fetched
 scenario	GM-RESTART	per-cell	NiceDNSGUI --run-action restart --exit returns 0 and DNS answers
 scenario	GM-BRIDGES	per-cell	NiceDNSGUI --run-action bridges-off then bridges-on each return 0 with DNS answering after
 scenario	GM-OPEN	per-cell	open -a ~/Applications/nice-dns.app leaves a running NiceDNSGUI, which then quits
@@ -21,6 +21,9 @@ content	GM-INSTALL	^gui_program_pinned	yes$
 content	GM-SCREENSHOT	^gui_exit	0$
 content	GM-SCREENSHOT	^png_sha256	[0-9a-f]{64}$
 content	GM-SCREENSHOT	^png_file	gui-mac\.png$
+content	GM-SCREENSHOT	^settings_exit	0$
+content	GM-SCREENSHOT	^settings_sha256	[0-9a-f]{64}$
+content	GM-SCREENSHOT	^settings_file	gui-mac-settings\.png$
 content	GM-RESTART	^gui_exit	0$
 content	GM-RESTART	^resolves	yes$
 content	GM-RESTART	^result	pass$

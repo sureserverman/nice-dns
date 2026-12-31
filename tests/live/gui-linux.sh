@@ -14,7 +14,8 @@
 #                   there; `nice-dns-gui --check` over ssh exits 0 and names
 #                   the generation
 #   gl_screenshot   in the user's graphical session, `nice-dns-gui
-#                   --screenshot` writes a PNG; the run fetches it
+#                   --screenshot` writes the page and Settings as PNGs; the
+#                   run fetches them
 #   gl_restart      in the session, `--run-action restart --exit` returns 0;
 #                   DNS answers afterwards
 #   gl_update_check in the session, `--run-action update-check --exit`
@@ -35,7 +36,7 @@ gl_plan() {
   cat <<'EOF'
 gl_before        snapshot the target, record its proxy as the cell
 gl_install       nice-dns install from a clone of HEAD: nice-dns-gui, its launcher and icon are installed; --check exits 0 naming the generation
-gl_screenshot    nice-dns-gui --screenshot in the user's graphical session writes a PNG; the run fetches it
+gl_screenshot    nice-dns-gui --screenshot in the user's graphical session writes the page and Settings as PNGs; the run fetches them
 gl_restart       nice-dns-gui --run-action restart --exit in the session returns 0; DNS answers
 gl_update_check  nice-dns-gui --run-action update-check --exit in the session returns 0 or 10
 gl_uninstall     nice-dns uninstall removes the program, the launcher, the icon and the files; host DNS given back
@@ -54,7 +55,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     for o in snapshot lifecycle-report command gui-report gui-session; do
       case " $ops " in *" $o "*) ;; *) echo "dry run: target.sh has no operation $o" >&2; exit 1 ;; esac
     done
-    for m in screenshot restart update-check; do
+    for m in screenshot screenshot-settings restart update-check; do
       grep -q "gui-session needs --mode .*$m" "$here/target.sh" || { echo "dry run: gui-session has no mode $m" >&2; exit 1; }
     done
     grep -q '^      install-git)' "$here/target.sh" || { echo "dry run: target.sh command has no mode install-git" >&2; exit 1; }
@@ -182,19 +183,28 @@ gl_install_step() {
 
 gl_install() { gl_install_step "$1" "$2" install; }
 
+# gl_picture <alias> <mode> <file>: one picture, fetched and checked.
+gl_picture() {
+  local a="$1" d l png
+  d="$(il_dir "$a")"; l="$d/session-$2.log"; png="$d/$3"
+  gl_session "$a" "$2" || fail "gui-session $2: $(tail -n 5 "$d/ops.log")"
+  assert_eq 0 "$(gl_kv "$l" gui_exit)" "$2 exits 0: $(grep '^out	' "$l" | tail -n 3)"
+  gl_kv "$l" png_base64 | base64 -d >"$png" || fail "the PNG of $2 did not decode"
+  assert_eq "$(gl_kv "$l" png_sha256)" "$(sha256sum "$png" | cut -d' ' -f1)" "the fetched PNG of $2 is the one written"
+  assert_match '^PNG image data' "$(file -b "$png")" "$2 wrote a PNG"
+  [ "$(stat -c %s "$png")" -gt 10000 ] || fail "the PNG of $2 is only $(stat -c %s "$png") bytes"
+}
+
 gl_screenshot() {
-  local a="$2" d l png
-  d="$(il_dir "$a")"; l="$d/session-screenshot.log"
+  local a="$2" d l s
+  d="$(il_dir "$a")"; l="$d/session-screenshot.log"; s="$d/session-screenshot-settings.log"
   gl_require "$a" gl_install
-  gl_session "$a" screenshot || fail "gui-session screenshot: $(tail -n 5 "$d/ops.log")"
-  assert_eq 0 "$(gl_kv "$l" gui_exit)" "--screenshot exits 0: $(grep '^out	' "$l" | tail -n 3)"
-  png="$d/gui-linux.png"
-  gl_kv "$l" png_base64 | base64 -d >"$png" || fail "the PNG did not decode"
-  assert_eq "$(gl_kv "$l" png_sha256)" "$(sha256sum "$png" | cut -d' ' -f1)" "the fetched PNG is the one written"
-  assert_match '^PNG image data' "$(file -b "$png")" "it is a PNG"
-  [ "$(stat -c %s "$png")" -gt 10000 ] || fail "the PNG is only $(stat -c %s "$png") bytes"
-  printf 'gui_exit\t%s\npng_size\t%s\npng_sha256\t%s\npng_file\tgui-linux.png\nresult\tpass\n' \
-    "$(gl_kv "$l" gui_exit)" "$(gl_kv "$l" png_size)" "$(gl_kv "$l" png_sha256)" >"$d/gl-screenshot.tsv"
+  gl_picture "$a" screenshot gui-linux.png
+  gl_picture "$a" screenshot-settings gui-linux-settings.png
+  assert_ne "$(gl_kv "$l" png_sha256)" "$(gl_kv "$s" png_sha256)" "Settings is not the page's picture"
+  printf 'gui_exit\t%s\npng_size\t%s\npng_sha256\t%s\npng_file\tgui-linux.png\nsettings_exit\t%s\nsettings_sha256\t%s\nsettings_file\tgui-linux-settings.png\nresult\tpass\n' \
+    "$(gl_kv "$l" gui_exit)" "$(gl_kv "$l" png_size)" "$(gl_kv "$l" png_sha256)" \
+    "$(gl_kv "$s" gui_exit)" "$(gl_kv "$s" png_sha256)" >"$d/gl-screenshot.tsv"
 }
 
 gl_restart() {
@@ -284,7 +294,7 @@ gl_receipt() {
     fi
     n=$((n + 1))
     printf 'cell\t%s\t%s\t%s\t%s\t%s\tobserved\n' "${cell%%/*}" "$(printf '%s' "$cell" | cut -d/ -f2)" "${cell##*/}" "$a" "$gen" >>"$r"
-    cp "$d/gui-linux.png" "$out/cells/$key/gui-linux.png"
+    cp "$d/gui-linux.png" "$d/gui-linux-settings.png" "$out/cells/$key/"
     for id in GL-INSTALL:gl-install.tsv GL-SCREENSHOT:gl-screenshot.tsv GL-RESTART:gl-restart.tsv GL-UPDATE-CHECK:gl-update-check.tsv GL-UNINSTALL:gl-uninstall.tsv GL-FINAL:gl-final.tsv; do
       f="${id#*:}"
       cp "$d/$f" "$out/cells/$key/$f"

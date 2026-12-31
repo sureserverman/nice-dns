@@ -435,7 +435,7 @@ case "$op" in fault-route|heal-route|route-apply) ;; *) [ -z "$i_route" ] || die
 case "$op" in install-controller|set-tunables|arm-set|command|polkit-test-rule|gui-session|ui-session|fault-route|heal-route) ;; *) [ -z "$i_mode" ] || die "--mode is only valid for install-controller, set-tunables, arm-set, command, polkit-test-rule, gui-session, ui-session, fault-route and heal-route" ;; esac
 if [ "$op" = fault-route ] || [ "$op" = heal-route ]; then case "$i_mode" in ''|tls-name|tls-control) ;; *) die "$op takes only --mode tls-name|tls-control" ;; esac; fi
 if [ "$op" = polkit-test-rule ]; then case "$i_mode" in add|remove) ;; *) die "polkit-test-rule needs --mode add|remove" ;; esac; fi
-if [ "$op" = gui-session ]; then case "$i_mode" in screenshot|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running) ;; *) die "gui-session needs --mode screenshot|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running" ;; esac; fi
+if [ "$op" = gui-session ]; then case "$i_mode" in screenshot|screenshot-settings|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running) ;; *) die "gui-session needs --mode screenshot|screenshot-settings|restart|update-check|bridges-off|bridges-on|proxy-haproxy|proxy-socat|open|launch|running" ;; esac; fi
 if [ "$op" = ui-session ]; then
   # shellcheck disable=SC2016 # $HOME expands on the target
   case "$i_mode" in
@@ -2645,6 +2645,7 @@ case "$NICE_DNS_OP" in
       png=""
       case "$NICE_DNS_MODE" in
         screenshot) png=$(mktemp "${TMPDIR:-/tmp}/nd-gui.XXXXXX") || exit 1; set -- --screenshot "$png" ;;
+        screenshot-settings) png=$(mktemp "${TMPDIR:-/tmp}/nd-gui.XXXXXX") || exit 1; set -- --screenshot "$png" --view settings ;;
         *) set -- --run-action "$NICE_DNS_MODE" --exit ;;
       esac
       o=$(mktemp "${TMPDIR:-/tmp}/nd-gui-out.XXXXXX") || exit 1
@@ -2672,6 +2673,7 @@ case "$NICE_DNS_OP" in
     png=""
     case "$NICE_DNS_MODE" in
       screenshot) png=$(mktemp "${TMPDIR:-/tmp}/nd-gui.XXXXXX") || exit 1; set -- --screenshot "$png" ;;
+      screenshot-settings) png=$(mktemp "${TMPDIR:-/tmp}/nd-gui.XXXXXX") || exit 1; set -- --screenshot "$png" --view settings ;;
       *) set -- --run-action "$NICE_DNS_MODE" --exit ;;
     esac
     printf 'gui_session\t%s\nstarted_utc\t%s\n' "$NICE_DNS_MODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2681,7 +2683,9 @@ case "$NICE_DNS_OP" in
     # hangs under GL): set explicitly, so the run does not depend on the
     # user manager's environment.
     ge=""
-    case "$NICE_DNS_MODE" in proxy-*) ge="--setenv=GSK_RENDERER=cairo" ;; esac
+    # With the screen off a window gets no frame after its first, and Settings
+    # is drawn in a later one: no-vsync (BL-079).
+    case "$NICE_DNS_MODE" in proxy-*) ge="--setenv=GSK_RENDERER=cairo" ;; screenshot*) ge="--setenv=GDK_DEBUG=no-vsync" ;; esac
     systemd-run --user --wait --pipe --quiet --collect $ge "$b" "$@" </dev/null >"$o" 2>&1
     rc=$?
     sed 's/^/out\t/' "$o"; rm -f "$o"
