@@ -21,6 +21,7 @@ use nice_dns_core::actions::{self, Choices};
 use nice_dns_core::level::{self, Level, NodeId, Severity, Tint, UpdateRow};
 use nice_dns_core::model::Status;
 use nice_dns_core::runner::{self, Event, Exit, Stream};
+use nice_dns_core::steps;
 use nice_dns_core::words::{self, selector_for, Selector};
 
 /// How often the window reads `nice-dns status --tsv` again.
@@ -183,6 +184,13 @@ impl Ui {
             }
         });
         let weak = Rc::downgrade(&ui);
+        // A closed drawer has no height to scroll in.
+        ui.bar.connect_opened(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.pane.scroll_to_end();
+            }
+        });
+        let weak = Rc::downgrade(&ui);
         ui.gear.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
                 ui.open_settings();
@@ -200,7 +208,7 @@ impl Ui {
                 let weak = weak.clone();
                 glib::idle_add_local_once(move || {
                     if let Some(ui) = weak.upgrade() {
-                        ui.narrow.set(on);
+                        ui.set_narrow(on);
                         ui.redraw();
                     }
                 });
@@ -262,7 +270,12 @@ impl Ui {
     /// The width the window opens with (the `--screenshot` hook).
     pub fn set_width(&self, w: i32) {
         self.window.set_default_width(w);
-        self.narrow.set(w <= NARROW);
+        self.set_narrow(w <= NARROW);
+    }
+
+    fn set_narrow(&self, on: bool) {
+        self.narrow.set(on);
+        self.bar.set_narrow(on);
     }
 
     /// Open Settings, when a stack is installed.
@@ -350,7 +363,9 @@ impl Ui {
             self.settings.close();
         }
         self.pane.start(&argv);
-        self.bar.running(&words::running_title(id));
+        // The first install has nothing to come back to.
+        let note = if id == INSTALL_ACTION { "" } else { "If a step fails, your current setup comes back." };
+        self.bar.running(&words::running_title(id), note);
         let rx = match runner::spawn(&argv) {
             Ok(rx) => rx,
             Err(e) => return self.end(id, Event::Failed(e.to_string())),
@@ -364,6 +379,9 @@ impl Ui {
                 match rx.try_recv() {
                     Ok(Event::Line(stream, text)) => {
                         ui.pane.line(stream, &text);
+                        if let Some(s) = steps::parse(text.trim_end_matches('\r')).filter(|_| stream == Stream::Stdout) {
+                            ui.bar.step(s);
+                        }
                         added = true;
                     }
                     Ok(end) => {
@@ -381,9 +399,6 @@ impl Ui {
             // Only new output scrolls: someone reading back is left there.
             if added {
                 ui.pane.scroll_to_end();
-                if let Some(l) = ui.pane.last_line() {
-                    ui.bar.latest(&l);
-                }
             }
             glib::ControlFlow::Continue
         });
@@ -697,6 +712,10 @@ impl Ui {
     /// The bar in one line (the probe hook reports it).
     pub fn bar_summary(&self) -> String {
         self.bar.summary()
+    }
+
+    pub fn steps_summary(&self) -> String {
+        self.bar.steps_summary()
     }
 
     pub fn toast(&self, text: &str) {

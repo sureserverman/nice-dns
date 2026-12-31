@@ -212,6 +212,9 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
         click_in_dialog(&ui, if cancel { "Not now" } else { "Switch" });
     } else {
         ui.act(&id);
+        if id == "reinstall" {
+            click_in_dialog(&ui, "Reinstall");
+        }
     }
     println!("{}", probe_report(&ui, "during"));
     if ui.is_busy() {
@@ -223,7 +226,13 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
         println!("close-while-busy: {}", if ui.window.is_visible() { "refused" } else { "closed" });
     }
     let started = std::time::Instant::now();
+    let mut steps = ui.steps_summary();
     glib::timeout_add_local(Duration::from_millis(100), move || {
+        let now = ui.steps_summary();
+        if now != steps {
+            println!("steps: {now}");
+            steps = now;
+        }
         if !ui.settled() && started.elapsed() < Duration::from_secs(60) {
             return glib::ControlFlow::Continue;
         }
@@ -524,8 +533,9 @@ fn click_in_dialog(ui: &window::Ui, label: &str) {
 /// `bridges-on`/`bridges-off`; the Proxy or Pi-hole selector for the four
 /// selector ids, which prints a `question` report with the dialog open and
 /// then answers it: Switch, or Not now when `NICE_DNS_GUI_PROBE_ANSWER` is
-/// `cancel`; otherwise the action, dialogs included), prints
-/// a report while it runs, clicks Uninstall (one action at a time: that
+/// `cancel`; otherwise the action, dialogs included, the reinstall's
+/// answered), prints a report while it runs, the bar's step list each time it
+/// changes (`steps: ...`), clicks Uninstall (one action at a time: that
 /// second click must open no dialog and start nothing) and tries to close the window (refused
 /// while an action runs), waits until the action has ended and the
 /// status was read again, prints a last report with the pane's last line, and
