@@ -1,6 +1,6 @@
 [package]
 name = "nice-dns-gui"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.85"
 description = "GTK4/libadwaita desktop GUI for nice-dns on Linux; reads only the nice-dns command contract"
