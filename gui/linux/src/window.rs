@@ -19,15 +19,16 @@ use gtk4 as gtk;
 use gtk::{gio, glib};
 use libadwaita as adw;
 
-use crate::action_bar::{self, Bar};
-use crate::actions::{self, Choices};
-use crate::level::{self, CheckRow, Group, Hero, HeroAction, Level, Node, Repair, Severity, Tint, UpdateRow};
-use crate::log_pane::{self, LogPane};
-use crate::model::{self, Status, View};
-use crate::runner::{self, Event, Exit, Stream};
+use crate::action_bar::Bar;
+use nice_dns_core::actions::{self, Choices};
+use nice_dns_core::level::{self, CheckRow, Group, Hero, HeroAction, Level, Node, Repair, Severity, Tint, UpdateRow};
+use crate::log_pane::LogPane;
+use nice_dns_core::model::{self, Status, View};
+use nice_dns_core::runner::{self, Event, Exit, Stream};
+use nice_dns_core::words::{self, selector, selector_for, Selector, PIHOLE, PROXY};
 
 #[cfg(test)]
-use crate::level::ago;
+use nice_dns_core::level::ago;
 
 /// How often the window reads `nice-dns status --tsv` again.
 pub const REFRESH: Duration = Duration::from_secs(5);
@@ -140,42 +141,6 @@ pub struct Maint {
     pub destructive: bool,
 }
 
-/// A two-choice selector whose picks are rows of the action table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Selector {
-    /// `proxy` or `pihole`: the widget is named `selector-<kind>`.
-    pub kind: &'static str,
-    pub title: &'static str,
-    pub subtitle: &'static str,
-    /// What the question calls it: "Switch {subject} to {choice}?".
-    pub subject: &'static str,
-    pub choices: [&'static str; 2],
-    /// The action ids (gui/share/actions.tsv) that pick each choice.
-    pub actions: [&'static str; 2],
-    /// Which choice `status` names; `None`: it names none, or one outside the
-    /// two, and the selector is disabled and says `unknown`.
-    pub installed: Option<usize>,
-}
-
-const PROXY: Selector = Selector {
-    kind: "proxy",
-    title: "Tor proxy",
-    subtitle: "HAProxy is the default. socat is lighter.",
-    subject: "the Tor proxy",
-    choices: ["haproxy", "socat"],
-    actions: ["proxy-haproxy", "proxy-socat"],
-    installed: None,
-};
-const PIHOLE: Selector = Selector {
-    kind: "pihole",
-    title: "Pi-hole image",
-    subtitle: "Hardened is a smaller build: about 109 MB instead of 700 MB.",
-    subject: "Pi-hole",
-    choices: ["standard", "hardened"],
-    actions: ["pihole-standard", "pihole-hardened"],
-    installed: None,
-};
-
 const STACK_NOTE: &str =
     "Changing either one rebuilds the stack: a few minutes, with a short DNS gap. The running stack stays if anything fails.";
 
@@ -185,17 +150,6 @@ const BRIDGES_ACTIONS: [&str; 2] = ["bridges-on", "bridges-off"];
 const AUTO_ACTIONS: [&str; 2] = ["health-start", "health-stop"];
 /// What the not-installed page's button runs.
 const INSTALL_ACTION: &str = "install";
-
-fn selector(base: Selector, value: &Option<String>) -> Selector {
-    let installed = value.as_deref().and_then(|v| base.choices.iter().position(|c| *c == v));
-    Selector { installed, ..base }
-}
-
-/// The selector and the choice index that action `id` picks, if it is one of
-/// the four selector actions.
-pub fn selector_for(id: &str) -> Option<(Selector, usize)> {
-    [PROXY, PIHOLE].into_iter().find_map(|s| s.actions.iter().position(|a| *a == id).map(|i| (s, i)))
-}
 
 fn or_unknown(v: &Option<String>) -> String {
     v.clone().unwrap_or_else(|| "unknown".into())
@@ -345,7 +299,7 @@ fn now() -> u64 {
 /// Run the status command once and describe what it said. Blocking: call it
 /// off the main loop.
 pub fn read_page() -> (Page, Option<Status>) {
-    let argv = match crate::status_argv() {
+    let argv = match words::status_argv() {
         Ok(a) => a,
         Err(nf) => {
             return (
@@ -651,7 +605,7 @@ impl Ui {
         }
         self.set_busy(true);
         self.pane.start(&argv);
-        self.bar.running(&action_bar::running_title(id));
+        self.bar.running(&words::running_title(id));
         let rx = match runner::spawn(&argv) {
             Ok(rx) => rx,
             Err(e) => return self.end(id, Event::Failed(e.to_string())),
@@ -699,17 +653,17 @@ impl Ui {
         self.auto_pending.set(None);
         // A switch that did not happen goes back at once; one that did stays
         // on the new value until the next status read says so.
-        if !log_pane::succeeded(id, &end) {
+        if !words::succeeded(id, &end) {
             self.selector_pending.set(None);
         }
         self.close_asked.set(None);
         // The bar says how it ended: a result, or "did not finish" with the
         // drawer open (a failure is no toast).
-        if log_pane::succeeded(id, &end) {
-            let title = action_bar::result_title(id, self.pane.last_stdout_line().as_deref());
+        if words::succeeded(id, &end) {
+            let title = words::result_title(id, self.pane.last_stdout_line().as_deref());
             self.bar.finished(true, &title, &format!("Finished in {}. {said}", self.bar.took()));
         } else {
-            self.bar.finished(false, &action_bar::failed_title(id), &said);
+            self.bar.finished(false, &words::failed_title(id), &said);
         }
         self.set_busy(false);
         let done = self.headless.borrow_mut().take();
@@ -1730,7 +1684,7 @@ fn column(parts: &[gtk::Widget]) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::NodeState;
+    use nice_dns_core::level::NodeState;
 
     const NOW: u64 = 1_794_251_900;
 

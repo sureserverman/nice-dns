@@ -28,16 +28,18 @@ let fixtures = share.appendingPathComponent("fixtures", isDirectory: true)
 
 /// The exit code `nice-dns status --tsv` gives with each fixture.
 let expectedExit: [String: Int32] = [
+    "status-down.tsv": 0,
     "status-installed.tsv": 0,
     "status-not-installed.tsv": 1,
+    "status-repairing.tsv": 0,
     "status-stale.tsv": 0,
     "status-update-available.tsv": 0,
 ]
 
 let names = ((try? FileManager.default.contentsOfDirectory(atPath: fixtures.path)) ?? [])
-    .filter { $0.hasSuffix(".tsv") }
+    .filter { $0.hasPrefix("status-") && $0.hasSuffix(".tsv") }
     .sorted()
-check("fixtures found in \(fixtures.path)", !names.isEmpty, "no *.tsv")
+check("fixtures found in \(fixtures.path)", !names.isEmpty, "no status-*.tsv")
 for known in expectedExit.keys.sorted() {
     check("fixture \(known) is there", names.contains(known))
 }
@@ -491,11 +493,85 @@ do {
           && raw.levelWhenUnhealthy == .attention)
     func refused(_ t: String) -> Bool { (try? Checks.parse(t)) == nil }
     let header = shared.components(separatedBy: "\n")[0]
+    check("every row says what it means in one sentence, and each fix is an action",
+          rows.allSatisfy { $0.meaning.hasSuffix(".") && !$0.meaning.dropLast().contains(". ") && ($0.fix == nil || Actions.lookup($0.fix!) != nil) })
+    let good = "x\tg\tn\t\tdown\th\t\tm\trestart\t\n*\tother\tr\t\tattention\th\t\tm\t\t\n"
+    check("a well-formed check table is taken", !refused(header + "\n" + good))
+    check("a check table with no meaning, an unknown fix or eight columns is refused",
+          refused(header + "\n" + good.replacingOccurrences(of: "\tm\trestart", with: "\t\trestart"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "restart", with: "restrat"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "\tm\trestart", with: "")))
     check("a check table with no header, a short row, a bad level or no * row is refused",
           refused("a\tb\tc\n") && refused(shared.components(separatedBy: "\n").dropFirst().joined(separator: "\n"))
-          && refused(header + "\nx\tg\tn\t\tbad\th\t\t\n") && refused(header + "\nx\tg\tn\t\tdown\th\t\t\n"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "down", with: "bad")) && refused(header + "\nx\tg\tn\t\tdown\th\t\tm\t\t\n"))
 } catch {
     check("the check tables read", false, "\(error)")
+}
+
+// The problem card says the words gui/core says: gui/share/fixtures/problems.tsv.
+// `change` alters the fixture first: rows joined by " ;; ", their fields by "|";
+// a row replaces the one with its first two fields, or goes to the end.
+func changed(_ text: String, _ change: String) -> String {
+    var lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+    for c in change.components(separatedBy: " ;; ") where !c.isEmpty {
+        let new = c.replacingOccurrences(of: "|", with: "\t")
+        func key(_ l: String) -> [String] { Array(l.components(separatedBy: "\t").prefix(2)) }
+        if let i = lines.firstIndex(where: { key($0) == key(new) }) { lines[i] = new } else { lines.append(new) }
+    }
+    return lines.joined(separator: "\n") + "\n"
+}
+do {
+    let table = try String(contentsOf: fixtures.appendingPathComponent("problems.tsv"), encoding: .utf8)
+    let cases = table.components(separatedBy: "\n").dropFirst().filter { !$0.isEmpty }
+    check("problems.tsv has cases", cases.count > 30, "\(cases.count)")
+    for (i, line) in cases.enumerated() {
+        let f = line.components(separatedBy: "\t")
+        let text = try String(contentsOf: fixtures.appendingPathComponent(f[0]), encoding: .utf8)
+        let now = UInt64(f[2])!
+        let s = try Status.parse(changed(text, f[1]))
+        let p = problem(s, now: now)
+        let got = [p?.title, p?.meaning, p?.repair?.line(now: now), p?.fix, p?.step?.rawValue].map { $0 ?? "" }
+        check("problem case \(i + 1): \(f[3].isEmpty ? "none" : f[3])", f.count == 8 && got == Array(f[3...]), "want \(f[3...]), got \(got)")
+        let fine = [.ok, .waiting].contains(Level.of(s)) || s.install.installed == false
+        check("problem case \(i + 1) agrees with the level", (p == nil) == fine)
+    }
+} catch {
+    check("problems.tsv reads", false, "\(error)")
+}
+
+// The installer's step lines, from a real install's stdout (the sample gui/core reads too).
+do {
+    let sample = try String(contentsOf: fixtures.appendingPathComponent("install-steps.txt"), encoding: .utf8)
+    let steps = sample.components(separatedBy: "\n").compactMap(Step.parse)
+    check("the sample gives four steps and a rollback", steps == [
+        Step(number: 1, total: 4, id: "prepare", title: "Prepare the new images"),
+        Step(number: 2, total: 4, id: "replace", title: "Replace the running stack"),
+        Step(number: 3, total: 4, id: "connect", title: "Wait for Tor to connect"),
+        Step(number: 4, total: 4, id: "confirm", title: "Confirm that DNS answers"),
+        Step(number: nil, total: nil, id: "rollback", title: "Put the earlier stack back"),
+    ], "\(steps)")
+    let others = [
+        "",
+        "▸ Preparing generation 20261231T011018Z-0123456789ab (source checkout; previous none, rollback none)",
+        "Step 1/4 prepare: Prepare the new images",
+        " ▸ Step 1/4 prepare: Prepare the new images",
+        "▸ Step 1/4 prepare",
+        "▸ Step 1/4 prepare: ",
+        "▸ Step 1/4: Prepare",
+        "▸ Step 0/4 prepare: Prepare",
+        "▸ Step 5/4 prepare: Prepare",
+        "▸ Step +1/4 prepare: Prepare",
+        "▸ Step 1/x prepare: Prepare",
+        "▸ Step 1 prepare: Prepare",
+        "▸ Step 1/4 Pre pare: Prepare",
+        "▸ Step 99999999999/99999999999 prepare: Prepare",
+        "▸ Step : Prepare",
+    ]
+    check("every other line is no step", others.allSatisfy { Step.parse($0) == nil },
+          "\(others.filter { Step.parse($0) != nil })")
+    check("a step's title may hold a colon", Step.parse("▸ Step 2/3 x-y: a: b") == Step(number: 2, total: 3, id: "x-y", title: "a: b"))
+} catch {
+    check("install-steps.txt reads", false, "\(error)")
 }
 
 // The level, first match wins (spec section 3).

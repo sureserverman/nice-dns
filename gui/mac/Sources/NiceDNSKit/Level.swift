@@ -126,6 +126,10 @@ public struct CheckInfo: Equatable {
     public var levelWhenUnhealthy: Level
     public var headline: String
     public var valueWhenHealthy: String
+    /// What no longer works and what still does, in one sentence.
+    public var meaning: String
+    /// The action (`actions.tsv`) that fixes it; nil where none helps.
+    public var fix: String?
     public var notes: String
 }
 
@@ -140,7 +144,7 @@ public enum Checks {
 
     /// The columns of the table, in order.
     static let columns = ["id", "group", "name", "path_node", "level_when_unhealthy",
-                          "headline_when_unhealthy", "value_when_healthy", "notes"]
+                          "headline_when_unhealthy", "value_when_healthy", "meaning", "fix", "notes"]
 
     /// The bundled table's text, exactly as committed.
     public static func bundledText() throws -> String { try Actions.bundledResource("checks") }
@@ -174,9 +178,14 @@ public enum Checks {
             case "attention": level = .attention
             default: throw ActionError("line \(n): level_when_unhealthy is '\(f[4])', not down or attention")
             }
+            guard !f[7].isEmpty else { throw ActionError("line \(n): no meaning") }
+            guard f[8].isEmpty || Actions.lookup(f[8]) != nil else {
+                throw ActionError("line \(n): the fix '\(f[8])' is no action of actions.tsv")
+            }
             if out.contains(where: { $0.id == f[0] }) { throw ActionError("line \(n): duplicate id '\(f[0])'") }
             out.append(CheckInfo(id: f[0], group: f[1], name: f[2], pathNode: f[3], levelWhenUnhealthy: level,
-                                 headline: f[5], valueWhenHealthy: f[6], notes: f[7]))
+                                 headline: f[5], valueWhenHealthy: f[6], meaning: f[7],
+                                 fix: f[8].isEmpty ? nil : f[8], notes: f[9]))
         }
         guard out.contains(where: { $0.id == other }) else { throw ActionError("no '*' row for the names the table does not list") }
         return out

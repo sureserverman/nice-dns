@@ -1,0 +1,14 @@
+▸ Step 1/4 prepare: Prepare the new images
+▸ Preparing generation 20261231T011018Z-0123456789ab (source checkout, commit 0123456789abcdef0123456789abcdef01234567; previous none, rollback none)
+  ! Image signatures were not verified (cosign is not installed); the images are pinned by digest from the reviewed release/images.lock.
+▸ Fetching nice-dns-helper (linux/amd64)
+▸ Fetching nice-dns-gui (linux/amd64)
+  • Pi-hole admin password: generated, stored in /home/user/.local/state/nice-dns/secrets/pihole/pihole_webpassword (not shown; read it with: cat '/home/user/.local/state/nice-dns/secrets/pihole/pihole_webpassword')
+▸ Step 2/4 replace: Replace the running stack
+custom-dns-deb: recorded the resolver state (fresh)
+  • Unbound's route is seeded: cloudflare-exit (/home/user/.local/state/nice-dns/unbound-route).
+▸ Step 3/4 connect: Wait for Tor to connect
+Waiting for the DNS chain to come up at 127.0.0.1 (Tor bootstrap takes 1-4 min)...
+Chain is resolving, and Unbound resolves over its authenticated route.
+▸ Step 4/4 confirm: Confirm that DNS answers
+▸ Step rollback: Put the earlier stack back

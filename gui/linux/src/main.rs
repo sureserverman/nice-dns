@@ -3,11 +3,7 @@
 
 
 mod action_bar;
-mod actions;
-mod level;
 mod log_pane;
-mod model;
-mod runner;
 mod theme;
 mod window;
 
@@ -23,23 +19,11 @@ use gtk4::prelude::*;
 use adw::prelude::*;
 use libadwaita as adw;
 
-use model::View;
+use nice_dns_core::model::{self, View};
+use nice_dns_core::{actions, words};
 
 const USAGE: &str =
     "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view overview|checks|setup] [--run <id>] | --run-action <id> --exit | --probe <id>]";
-
-/// The status command's argv: `<nice-dns> status --tsv`, the command found
-/// as `runner::resolve` finds it (PATH first, then where the installer put it).
-///
-/// `NICE_DNS_GUI_STATUS_CMD`, when set, replaces it, split on whitespace. It
-/// exists for tests and proofs only (a fake status script), not for users.
-pub(crate) fn status_argv() -> Result<Vec<String>, runner::NotFound> {
-    if let Some(cmd) = std::env::var_os("NICE_DNS_GUI_STATUS_CMD") {
-        return Ok(cmd.to_string_lossy().split_whitespace().map(str::to_string).collect());
-    }
-    let bin = runner::resolve("nice-dns")?;
-    Ok(vec![bin.to_string_lossy().into_owned(), "status".into(), "--tsv".into()])
-}
 
 /// Run the status command once; the exit code and the one line `--check`
 /// prints.
@@ -95,7 +79,7 @@ fn check(argv: &[String]) -> (i32, String) {
 }
 
 fn run_check() -> i32 {
-    let (code, line) = match status_argv() {
+    let (code, line) = match words::status_argv() {
         Ok(argv) => check(&argv),
         Err(nf) => (1, format!("nice-dns command not found: looked for {}", nf.primary.display())),
     };
@@ -185,7 +169,7 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
                 }
             }
         });
-    } else if let Some((sel, idx)) = window::selector_for(&id) {
+    } else if let Some((sel, idx)) = words::selector_for(&id) {
         let want = format!("selector-{}", sel.kind);
         walk(ui.window.upcast_ref(), &mut |w| {
             if let Some(c) = w.downcast_ref::<adw::ComboRow>() {
@@ -457,7 +441,7 @@ fn run_probe(id: String) -> ExitCode {
         let (page, status) = window::read_page();
         ui.show(page, status);
         // The selectors are in Setup: a list only opens on a view that is shown.
-        if window::selector_for(&id).is_some() {
+        if words::selector_for(&id).is_some() {
             ui.select_view("setup");
         }
         ui.window.present();
@@ -465,7 +449,7 @@ fn run_probe(id: String) -> ExitCode {
         glib::timeout_add_local_once(Duration::from_millis(500), move || {
             println!("{}", probe_report(&ui, "before"));
             let redraw = std::env::var("NICE_DNS_GUI_PROBE_REDRAW").is_ok_and(|v| v == "1");
-            match window::selector_for(&id) {
+            match words::selector_for(&id) {
                 Some((sel, idx)) if redraw => {
                     let u = Rc::clone(&ui);
                     probe_redraws(u, sel.kind, idx, move || probe_pick(ui, app, c, id));
