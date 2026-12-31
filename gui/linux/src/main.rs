@@ -258,7 +258,8 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
 
 /// `NICE_DNS_GUI_PROBE_REDRAW=1` with a selector id: before the pick, a status
 /// read that changes the page must leave the person's selector alone. First
-/// with its list open (`popup: opened=<yes|no> same=<yes|no> open=<yes|no>`;
+/// with Settings only open (`read: same=<yes|no> said=<text> now=<text>`, the
+/// text of its row about updates before and after), then with its list open (`popup: opened=<yes|no> same=<yes|no> open=<yes|no>`;
 /// `opened` is whether the list opened before the read), then with the
 /// switch question open (`redraw: same=<yes|no> <kind>=<value> dialog=<heading>`),
 /// which it then answers Not now. `same` is whether the selector is still the
@@ -278,6 +279,11 @@ fn probe_redraws(ui: Rc<window::Ui>, kind: &'static str, idx: usize, then: impl 
                 p
             })
         };
+        let row = |ui: &window::Ui| ui.updates_summary();
+        let (before, said) = (id_of(&ui), row(&ui));
+        ui.refresh();
+        settle().await;
+        println!("read: same={} said={} now={}", yes(before.is_some() && id_of(&ui) == before), said, row(&ui));
         let popover = popover_of(&ui);
         let before = id_of(&ui);
         // Wait until the list is really open (a loaded host maps it late).

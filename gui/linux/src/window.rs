@@ -52,6 +52,8 @@ pub struct Ui {
     /// What Settings shows now, so that a status read which changes only the
     /// page leaves an open dialog alone.
     settings_shown: RefCell<Option<(Setup, bool)>>,
+    /// Its row about updates: the time in it changes by itself.
+    updates_row: RefCell<Option<adw::ActionRow>>,
     /// The card's repair line: its time alone changes at every read.
     repair_line: RefCell<Option<gtk::Label>>,
     narrow: Cell<bool>,
@@ -147,7 +149,7 @@ impl Ui {
             .default_width(760)
             .default_height(700)
             .width_request(MIN_WIDTH)
-            .height_request(400)
+            .height_request(520)
             .content(&view)
             .build();
 
@@ -159,6 +161,7 @@ impl Ui {
             settings,
             settings_page: RefCell::new(None),
             settings_shown: RefCell::new(None),
+            updates_row: RefCell::new(None),
             repair_line: RefCell::new(None),
             narrow: Cell::new(false),
             step: Cell::new(None),
@@ -279,6 +282,11 @@ impl Ui {
         self.step.get().map_or("none", NodeId::id)
     }
 
+    /// What Settings says about the last update check.
+    pub fn updates_summary(&self) -> String {
+        self.updates_row.borrow().as_ref().and_then(|r| r.subtitle()).unwrap_or_default().replace(' ', "_")
+    }
+
     /// The width the window opens with (the `--screenshot` hook).
     pub fn set_width(&self, w: i32) {
         self.window.set_default_width(w);
@@ -292,7 +300,8 @@ impl Ui {
 
     /// Open Settings, when a stack is installed.
     pub fn open_settings(&self) {
-        if matches!(self.shown.borrow().as_ref(), Some(Page::Installed(_))) {
+        // Not `shown`: it is empty from an action's end to the next read.
+        if self.gear.is_visible() {
             self.settings.present(Some(&self.window));
         }
     }
@@ -1250,7 +1259,14 @@ impl Ui {
 
     /// Draw Settings again, open or closed, when something in it changed.
     fn render_settings(self: &Rc<Self>, b: &Body) {
-        let now = (b.setup.clone(), self.busy.get());
+        // "Checked 5 min ago" is said in place: a page drawn anew starts at
+        // its top, under someone who reads further down.
+        let mut now = (b.setup.clone(), self.busy.get());
+        let (title, subtitle) = std::mem::take(&mut now.0.updates);
+        if let Some(r) = self.updates_row.borrow().as_ref() {
+            r.set_title(&title);
+            r.set_subtitle(&subtitle);
+        }
         if self.settings_shown.borrow().as_ref() == Some(&now) {
             return;
         }
@@ -1274,12 +1290,12 @@ impl Ui {
         });
         row.add_suffix(&copy);
         version.add(&row);
-        let (title, subtitle) = &s.updates;
         let r = adw::ActionRow::builder().title(title.as_str()).subtitle(subtitle.as_str()).use_markup(false).subtitle_lines(0).build();
         let check = self.action_button("update-check", "Check now");
         check.set_valign(gtk::Align::Center);
         r.add_suffix(&check);
         version.add(&r);
+        *self.updates_row.borrow_mut() = Some(r);
         if s.helper_missing {
             let r = adw::ActionRow::builder()
                 .title("Root helper is missing")

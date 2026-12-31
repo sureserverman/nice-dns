@@ -410,18 +410,21 @@ fn selectors_a_status_that_does_not_name_the_choice_disables_that_selector() {
 }
 
 /// `--probe <id>` with `NICE_DNS_GUI_PROBE_REDRAW=1`: every status read says
-/// a different last controller pass, so every read changes the page, as the
+/// a different last controller pass and update check, so every read changes the page, as the
 /// clock and each controller pass do on a running machine.
 fn probe_redraw(tag: &str, id: &str) -> Probe {
     let home = std::env::temp_dir().join(format!("nice-dns-gui-redraw-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("status.tsv"), INSTALLED).unwrap();
+    let checked = INSTALLED.replacen("update\tresult\tunknown\tnever-checked\n", "update\tresult\tcurrent\nupdate\tchecked_at\t0\n", 1);
+    assert_ne!(checked, INSTALLED);
+    std::fs::write(home.join("status.tsv"), checked).unwrap();
     let status = home.join("status.sh");
     std::fs::write(
         &status,
         format!(
             "#!/bin/sh\nn=$(cat {n} 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {n}\n\
-             sed \"s/^controller\tlast_pass\t.*/controller\tlast_pass\t$(( $(date +%s) - 3600 * n ))/\" {s}\n",
+             t=$(( $(date +%s) - 3600 * n ))\n\
+             sed \"s/^controller\tlast_pass\t.*/controller\tlast_pass\t$t/; s/^update\tchecked_at\t.*/update\tchecked_at\t$t/\" {s}\n",
             n = home.join("reads").display(),
             s = home.join("status.tsv").display()
         ),
@@ -459,6 +462,10 @@ fn selectors_a_status_read_leaves_an_open_list_and_the_question_alone() {
         assert_eq!(p.code, Some(0), "{}", p.out);
         // The reads really happened, so the page really changed under it.
         assert!(p.out.contains("reads=") && !p.out.contains("reads=0") && !p.out.contains("reads=1\n"), "{}", p.out);
+        // With nothing but Settings open, a read says the new time in place.
+        let read = p.at("read");
+        assert_ne!(field(read, "said"), field(read, "now"), "the time did not change, so this run proves nothing: {read}");
+        assert_eq!(field(read, "same"), "yes", "a read drew Settings anew: {read}");
         let popup = p.at("popup");
         assert_eq!(field(popup, "opened"), "yes", "the probe could not open the {kind} list, so this run proves nothing: {popup}");
         assert_eq!(field(popup, "same"), "yes", "a read replaced the {kind} selector while its list was open: {popup}");
