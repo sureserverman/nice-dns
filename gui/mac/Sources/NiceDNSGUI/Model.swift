@@ -4,6 +4,7 @@
 import AppKit
 import Combine
 import NiceDNSKit
+import SwiftUI
 
 /// What the window shows.
 enum Page: Equatable {
@@ -11,21 +12,6 @@ enum Page: Equatable {
     case status(StatusView)
     /// `nice-dns` is nowhere the GUI looks: the path it looked for first.
     case missing(String)
-}
-
-/// The three views of an installed stack, in the order of the switcher (⌘1, ⌘2, ⌘3).
-enum ViewTab: String, CaseIterable, Identifiable {
-    case overview, checks, setup
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .overview: return "Overview"
-        case .checks: return "Checks"
-        case .setup: return "Setup"
-        }
-    }
 }
 
 /// A question asked before an action runs.
@@ -59,7 +45,10 @@ struct PaneRow: Identifiable, Equatable {
 
 final class AppModel: ObservableObject {
     @Published private(set) var page: Page = .loading
-    @Published var view: ViewTab = .overview
+    /// The step of the lookup path whose checks are open.
+    @Published var step: PathNodeID?
+    /// The step the last status read's problem was about.
+    private var problemStep: PathNodeID?
     @Published private(set) var busy = false
     /// The action's label (the bar says more); empty until the first action.
     @Published private(set) var paneTitle = ""
@@ -69,12 +58,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var paneRows: [PaneRow] = []
     @Published private(set) var paneResult = ""
     @Published private(set) var paneOK = true
+    /// How the command ended; `.line` while it runs.
+    private(set) var paneEnd = CommandEvent.line(.stdout, "")
     /// The bar's title once the action ended: its own last line, or "{label}: finished".
     @Published private(set) var paneResultTitle = ""
     /// The outcome line, or for a switch the sentence that says it did not happen.
     @Published private(set) var paneDetail = ""
     /// The command's latest output line, for the running bar.
     @Published private(set) var paneLatest = ""
+    /// The steps it announced.
+    @Published private(set) var paneProgress = Progress()
     @Published private(set) var paneStarted: Date?
     @Published private(set) var paneElapsed = 0
     /// The output drawer; it opens by itself when an action fails.
@@ -88,14 +81,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoPending: Bool?
     /// The two selectors' choice asked about or running (NiceDNSKit.SwitchState).
     @Published private(set) var switches = SwitchState()
-    /// The Checks groups the person opened or closed, while the window is open.
-    @Published var groupOpen: [String: Bool] = [:]
-    /// The checks opened to their raw record, while the window is open.
-    @Published var rowOpen: Set<String> = []
+    /// The parts of the page the person opened or closed, while the app runs.
+    @Published var open: [String: Bool] = [:]
     /// A switch question answered Not now or dismissed puts its selector back.
-    @Published var confirm: Confirm? {
+    @Published private(set) var asked = Asked<Confirm>() {
         didSet {
-            if confirm == nil, case .switchTo? = oldValue { switches.dismiss() }
+            if case .switchTo? = oldValue.question, asked.question != oldValue.question { switches.dismiss() }
         }
     }
     /// A toast, for what has no output: "Another action is running", "Could not open {url}".
@@ -159,7 +150,7 @@ final class AppModel: ObservableObject {
         switch page {
         case .loading: return nil
         case .missing: return .error
-        case .status(let v): return Level.of(v)
+        case .status(let v): return Level.shown(v)
         }
     }
 
@@ -171,13 +162,16 @@ final class AppModel: ObservableObject {
     var hero: Hero {
         switch page {
         case .loading: return .loading
-        case .missing(let p): return Hero(level: .error, title: "nice-dns command not found", subtitle: "Looked for \(p)", action: nil)
+        case .missing(let p): return Hero(level: .error, title: "nice-dns command not found", subtitle: "Looked for \(p)")
         case .status(let v): return NiceDNSKit.hero(v, now: now)
         }
     }
 
-    /// How many checks are not healthy: the Checks tab's count.
-    var attentionCount: Int { status.map { notHealthy($0).count } ?? 0 }
+    /// What the menu-bar panel says.
+    var panel: PanelBody {
+        if case .status(let v) = page { return panelBody(v, now: now) }
+        return PanelBody(header: hero)
+    }
 
     /// The bridges switch: what the user asked for while it runs, else what
     /// the status says (absent or anything but `off` is on, as the command reads it).
@@ -196,8 +190,16 @@ final class AppModel: ObservableObject {
 
     // MARK: Status
 
-    /// Show a page read elsewhere (the screenshot hook reads once, synchronously).
-    func show(_ p: Page) { page = p }
+    /// Show the page of a status read; a new problem opens its step of the path.
+    func show(_ p: Page) {
+        page = p
+        // A read that failed says nothing of the problem.
+        guard status != nil else { return }
+        let new = status.flatMap { problem($0, now: now)?.step }
+        let next = openStep(step, was: problemStep, is: new)
+        problemStep = new
+        if next != step { step = next }
+    }
 
     func startRefreshing() {
         refresh()
@@ -219,7 +221,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.reading = false
                 guard generation == self.readGeneration else { return }
-                self.page = page
+                self.show(page)
                 self.switches.statusRead()
                 if self.clearPendingOnRead {
                     self.clearPendingOnRead = false
@@ -254,8 +256,8 @@ final class AppModel: ObservableObject {
     // MARK: Actions
 
     /// The way in for a button or a panel row: ask first where the table
-    /// says so, then run.
-    func request(_ id: String) {
+    /// says so, in the window the request came `from`, then run.
+    func request(_ id: String, from surface: Surface = .window) {
         // Opening the admin page or showing a path runs no command: never refused.
         if let a = Actions.lookup(id), a.program == nil { return runInApp(id) }
         guard !busy else { say("Another action is running"); return }
@@ -265,16 +267,29 @@ final class AppModel: ObservableObject {
                 return say("The status does not say which \(p.selector.title) is installed")
             }
             guard p.choice != installed else { return }
+            asked.ask(.switchTo(id), in: surface)
             switches.ask(id)
-            confirm = .switchTo(id)
             return
         }
         switch id {
-        case Placement.uninstall: confirm = .uninstall
-        case Placement.reinstall: confirm = defaultChoices().map(Confirm.reinstall) ?? .reinstallKeep
-        case Placement.update: confirm = .update(status?.update.remoteCommit)
+        case Placement.uninstall: asked.ask(.uninstall, in: surface)
+        case Placement.reinstall: asked.ask(defaultChoices().map(Confirm.reinstall) ?? .reinstallKeep, in: surface)
+        case Placement.update: asked.ask(.update(status?.update.remoteCommit), in: surface)
         default: run(id)
         }
+    }
+
+    /// The question `surface` asks now, for its sheet.
+    func question(in surface: Surface) -> Binding<Confirm?> {
+        Binding(get: { self.asked.shown(in: surface) }, set: { q in if q == nil { self.close(surface) } })
+    }
+
+    /// The question is answered.
+    func answered() { asked.end() }
+
+    /// `surface` is gone, and the question asked in it.
+    func close(_ surface: Surface) {
+        if asked.shown(in: surface) != nil { asked.close(surface) }
     }
 
     /// The reinstall dialog's choices, from the status; nil when it does not
@@ -298,7 +313,7 @@ final class AppModel: ObservableObject {
     /// A selector was set to `choice`: ask, then switch (DEC-018).
     func pick(_ selector: StackChoice, _ choice: String) {
         guard selector.choices.contains(choice) else { return }
-        request(selector.id(choice))
+        request(selector.id(choice), from: .settings)
     }
 
     func setBridges(_ on: Bool) {
@@ -306,7 +321,7 @@ final class AppModel: ObservableObject {
         run(on ? Placement.bridgesOn : Placement.bridgesOff)
     }
 
-    /// The automatic-checks switch, and the status header's Turn On: `health-start` or `health-stop`.
+    /// The automatic-checks switch: `health-start` or `health-stop`.
     func setAuto(_ on: Bool) {
         guard on != autoOn else { return }
         run(on ? Placement.healthStart : Placement.healthStop)
@@ -320,6 +335,8 @@ final class AppModel: ObservableObject {
         noticeToken += 1
         notice = nil
         noticeCopy = nil
+        // A question still open is about a stack this action may change.
+        if asked.question != nil { asked.end() }
         switch id {
         // A read still due from the last action must not undo this switch.
         case Placement.bridgesOn: bridgesPending = true; clearPendingOnRead = false
@@ -340,6 +357,7 @@ final class AppModel: ObservableObject {
         paneText = ""
         paneRows = []
         paneLatest = ""
+        paneProgress = Progress()
         paneStarted = Date()
         paneElapsed = 0
         outputOpen = false
@@ -365,6 +383,7 @@ final class AppModel: ObservableObject {
         paneText = r.paneText
         paneRows = zip(r.paneLines, r.paneKinds).enumerated().map { PaneRow(id: $0.offset, text: $0.element.0, kind: $0.element.1) }
         paneLatest = r.outputLines.last ?? ""
+        paneProgress = r.progress
     }
 
     private func ended(_ r: ActionRun) {
@@ -373,6 +392,7 @@ final class AppModel: ObservableObject {
         current = nil
         paneElapsed = Int(Date().timeIntervalSince(paneStarted ?? Date()))
         paneResult = r.said ?? ""
+        paneEnd = r.end ?? paneEnd
         paneOK = r.end.map { succeeded(id: r.id, end: $0) } ?? false
         paneResultTitle = resultTitle(r.id, lines: r.lastStdoutLine.map { [$0] } ?? [])
         paneDetail = paneOK ? paneResult : (StackChoice.failedNotice(for: r.id, said: paneResult) ?? paneResult)
@@ -389,7 +409,7 @@ final class AppModel: ObservableObject {
         refresh()
         if r.id == Placement.updateCheck, case .exit(.code(10))? = r.end {
             let found = r.paneLines.last(where: { $0.hasPrefix("available ") }).map { String($0.dropFirst("available ".count)) }
-            confirm = .update(found ?? status?.update.remoteCommit)
+            asked.ask(.update(found ?? status?.update.remoteCommit), in: .window)
         }
     }
 

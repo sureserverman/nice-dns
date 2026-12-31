@@ -30,7 +30,7 @@ final class SwitchesTests: XCTestCase {
         }
         XCTAssertEqual(Placement.place(of: "health-run"), .statusHeader)
         XCTAssertEqual(Placement.place(of: "update-check"), .updateRow)
-        XCTAssertEqual(Placement.place(of: "update"), .updateRow)
+        XCTAssertEqual(Placement.place(of: "update"), .updateBanner)
         XCTAssertEqual(Placement.place(of: "bridges-on"), .bridgesSwitch)
         XCTAssertEqual(Placement.place(of: "open-admin"), .adminRow)
         XCTAssertEqual(Placement.place(of: "show-password-path"), .adminRow)

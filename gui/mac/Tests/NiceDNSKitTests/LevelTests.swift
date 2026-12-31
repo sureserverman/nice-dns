@@ -70,7 +70,7 @@ final class LevelTests: XCTestCase {
         XCTAssertEqual(Level.of(tweak(ok) { $0.controller.verdict = "FAIL [x] indeterminate=(chain-resolves)" }), .attention)
         let allRoutes = tweak(ok) { s in for n in s.obs.map(\.name) where n.hasPrefix("route:") { setVerdict(&s, n, "unhealthy") } }
         XCTAssertEqual(Level.of(allRoutes), .down)
-        XCTAssertEqual(hero(allRoutes, now: 1794251840).subtitle, "No route through Tor is answering.")
+        XCTAssertEqual(hero(allRoutes, now: 1794251840).title, "DNS is down")
     }
 
     func testAttentionCases() {

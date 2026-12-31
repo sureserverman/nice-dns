@@ -22,12 +22,19 @@ public func outcome(id: String, end: CommandEvent, lines: [String]) -> String {
         case ("update-check", 1): return "unknown (exit 1)"
         case ("update", 11): return "installed, but the check afterwards did not say current (exit 11)"
         case (_, 0): return "finished (exit 0)"
+        case _ where foundSomething(id: id, end: end): return "finished with a finding (exit 1)"
         default: return "failed (exit \(c))"
         }
     case .exit(.signal(let s)): return "stopped by signal \(s)"
     case .failed(let m): return "could not run: \(m)"
     case .line: return "still running"
     }
+}
+
+/// Checks that ran to their end and were not all clean: `nice-dns-health run`
+/// exits 1 then. No success, but not unfinished either.
+func foundSomething(id: String, end: CommandEvent) -> Bool {
+    id == Placement.healthRun && end == .exit(.code(1))
 }
 
 /// Whether an action's end counts as success: exit 0, 10 for `update-check`
@@ -53,6 +60,69 @@ public func ago(_ epoch: UInt64, now: UInt64) -> String {
     }
 }
 
+/// The window a question is asked in: the one it came from.
+public enum Surface {
+    case window, settings
+}
+
+/// The question asked before an action runs, and the window it is asked in.
+/// The two change together, so a question never moves to the other window.
+public struct Asked<Question> {
+    public private(set) var question: Question?
+    private var surface = Surface.window
+
+    public init() {}
+
+    public mutating func ask(_ q: Question, in s: Surface) {
+        question = q
+        surface = s
+    }
+
+    /// Answered, dismissed, or overtaken by an action that started.
+    public mutating func end() { question = nil }
+
+    /// The window it was asked in is gone.
+    public mutating func close(_ s: Surface) {
+        if surface == s { question = nil }
+    }
+
+    /// The question `s` shows.
+    public func shown(in s: Surface) -> Question? { surface == s ? question : nil }
+}
+
+/// What the menu-bar panel says of a status: the window's headline and its
+/// problem card.
+public struct PanelBody: Equatable {
+    public var header: Hero
+    public var card: ProblemCard?
+    /// The panel's Run checks row: where the window's headline has the button.
+    public var runChecks: Bool
+    /// A row that leads to the window's banner.
+    public var differentVersion: Bool
+
+    /// A header alone: nothing is installed, or the status cannot be shown.
+    public init(header: Hero) {
+        self.header = header
+        card = nil
+        runChecks = false
+        differentVersion = false
+    }
+}
+
+public func panelBody(_ view: StatusView, now: UInt64) -> PanelBody {
+    switch view {
+    case .installed(let s), .unreadable(let s):
+        let page = pageBody(s, now: now)
+        var p = PanelBody(header: page.header)
+        p.card = page.card
+        p.runChecks = page.runChecks
+        p.differentVersion = page.differentVersion
+        return p
+    case .error, .notInstalled:
+        return PanelBody(header: hero(view, now: now))
+    }
+}
+
 /// The menu-bar glyph's colour: a view of `Level` (the symbol is
 /// `Level.menuSymbol`, so the state does not rest on colour alone).
 public enum Glyph: String, Equatable {
@@ -62,7 +132,7 @@ public enum Glyph: String, Equatable {
     /// for attention and stale, red for down and for a status that cannot be
     /// shown, green for ok.
     public static func of(_ view: StatusView) -> Glyph {
-        Level.of(view).glyph
+        Level.shown(view).glyph
     }
 }
 
@@ -85,6 +155,8 @@ public final class ActionRun {
     /// (docs/cli-contract.md). stderr is read apart and can land after it.
     public private(set) var lastStdoutLine: String?
     public private(set) var end: CommandEvent?
+    /// The steps the command announced on stdout.
+    public private(set) var progress = Progress()
     private var running: RunningCommand?
 
     /// How many output lines are kept for `outcome`; the pane keeps all.
@@ -124,6 +196,7 @@ public final class ActionRun {
                     let shown = text.split(separator: "\r", omittingEmptySubsequences: true).last.map(String.init) ?? ""
                     outputLines.append(shown)
                     if outputLines.count > ActionRun.keep { outputLines.removeFirst() }
+                    if stream == .stdout, let s = Step.parse(shown) { progress.enter(s) }
                     if stream == .stdout && !shown.trimmingCharacters(in: .whitespaces).isEmpty { lastStdoutLine = shown }
                     appendPane(shown, stream == .stderr ? .stderr : .stdout)
                     onChange(self)

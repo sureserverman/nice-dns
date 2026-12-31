@@ -18,6 +18,9 @@ public struct Underway: Equatable {
 }
 
 public struct Problem: Equatable {
+    /// It stops DNS on this computer, as against what needs attention while
+    /// DNS works. `Level.of` cannot tell: it reads each check by itself.
+    public var down = false
     public var title: String
     /// What no longer works and what still does.
     public var meaning: String
@@ -46,9 +49,10 @@ private let repairMaxSeconds: UInt64 = 900
 private let legacyRoute = "route:cloudflare-legacy"
 
 /// The one problem to show first, or nil when all is well, when nothing has
-/// been checked yet and when nothing is installed.
+/// been checked yet, when nothing is installed and while a change runs (the
+/// last results are from before it).
 public func problem(_ s: Status, now: UInt64) -> Problem? {
-    if s.install.installed == false { return nil }
+    if s.install.installed == false || s.controller.held != nil { return nil }
     switch s.controller.stale {
     case .never?: return nil
     // Old results: no fault and no repair can be read from them.
@@ -56,6 +60,7 @@ public func problem(_ s: Status, now: UInt64) -> Problem? {
     case .no?, nil: break
     }
     if var p = fault(s) {
+        p.down = true
         p.repair = underway(s, now: now, about: p.step)
         return p
     }
@@ -171,7 +176,7 @@ private func fault(_ s: Status) -> Problem? {
                        "New websites will not load until a route answers, but Pi-hole still answers names it remembers.",
                        fix: "restart", step: .resolver)
     }
-    if let v = s.controller.verdict, v.hasPrefix("FAIL"), Level.verdictNames("chain-resolves", v) {
+    if Level.failsTheChain(s.controller.verdict) {
         return Problem("Lookups get no answer",
                        "New websites will not load, though each part of nice-dns answers by itself.", fix: "restart")
     }

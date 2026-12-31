@@ -1,8 +1,6 @@
-// The window: a switcher drawn inside the view (so the screenshot hook has
-// it too) over three views of the stack (Overview, Checks, Setup), the
-// action bar and its output drawer at the bottom, and the pages that replace
-// the views when there is no stack to show. It shows and runs; it never
-// changes the install itself (DEC-018).
+// The window: the one page, the action bar and its output drawer at the
+// bottom, and the pages that replace it when there is no stack to show. It
+// shows and runs; it never changes the install itself (DEC-018).
 import AppKit
 import NiceDNSKit
 import SwiftUI
@@ -11,29 +9,19 @@ struct WindowView: View {
     @ObservedObject var model: AppModel
 
     /// The content's width: one column, centred.
-    static let contentMaxWidth: CGFloat = 720
+    static let contentMaxWidth: CGFloat = 680
 
     var body: some View {
         VStack(spacing: 0) {
-            if let s = model.status {
-                SwitcherBar(model: model)
-                Divider()
-                ScrollView {
-                    page(s)
-                        .padding(.vertical, 28)
-                        .padding(.horizontal, 56)
-                        .frame(maxWidth: WindowView.contentMaxWidth + 112)
-                        .frame(maxWidth: .infinity)
-                }
-            } else {
-                ScrollView {
-                    otherPage
-                        .padding(.vertical, 28)
-                        .padding(.horizontal, 56)
-                        .frame(maxWidth: WindowView.contentMaxWidth + 112, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                }
+            ScrollView {
+                page
+                    .padding(.top, 14)
+                    .padding(.bottom, 24)
+                    .padding(.horizontal, 40)
+                    .frame(maxWidth: WindowView.contentMaxWidth + 80, alignment: .leading)
+                    .frame(maxWidth: .infinity)
             }
+            .overlay(alignment: .bottom) { Toast(model: model) }
             if model.barVisible {
                 Divider()
                 ActionBar(model: model)
@@ -42,27 +30,18 @@ struct WindowView: View {
         .frame(minWidth: 680, minHeight: 560)
         // Drawn by the view itself, so the screenshot hook has it too.
         .background(Palette.window)
-        .overlay(alignment: .bottom) {
-            Toast(model: model).padding(.bottom, model.barVisible ? 70 : 0)
-        }
         .tint(Palette.accent)
-        .sheet(item: $model.confirm) { c in
+        .sheet(item: model.question(in: .window)) { c in
             ConfirmSheet(model: model, confirm: c)
         }
     }
 
-    @ViewBuilder private func page(_ s: Status) -> some View {
-        switch model.view {
-        case .overview: OverviewView(model: model, status: s)
-        case .checks: ChecksView(model: model, status: s)
-        case .setup: SetupView(model: model, status: s)
-        }
-    }
-
-    /// The pages that replace the three views: loading, the command missing,
-    /// an error and not installed. They hide the switcher.
-    @ViewBuilder private var otherPage: some View {
+    /// The page, or what replaces it: loading, the command missing, an error
+    /// and not installed.
+    @ViewBuilder private var page: some View {
         switch model.page {
+        case .status(.installed(let s)), .status(.unreadable(let s)):
+            MainView(model: model, status: s)
         case .loading:
             Text("Reading the status…").foregroundColor(.secondary)
         case .missing(let path):
@@ -72,36 +51,7 @@ struct WindowView: View {
             ErrorPage(title: "The status cannot be shown", detail: message)
         case .status(.notInstalled(let hint, let unreadable)):
             NotInstalledPage(model: model, hint: hint, unreadable: unreadable)
-        case .status(.installed), .status(.unreadable):
-            EmptyView()
         }
-    }
-}
-
-/// Overview, Checks and Setup as a segmented control, centred, with the
-/// number of checks that need attention beside Checks. ⌘1, ⌘2 and ⌘3 pick them.
-struct SwitcherBar: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        HStack {
-            Spacer()
-            Picker("View", selection: $model.view) {
-                ForEach(ViewTab.allCases) { tab in
-                    Text(label(tab)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 300)
-            Spacer()
-        }
-        .padding(.vertical, 10)
-        .background(Palette.toolbar)
-    }
-
-    private func label(_ tab: ViewTab) -> String {
-        tab == .checks && model.attentionCount > 0 ? "Checks (\(model.attentionCount))" : tab.title
     }
 }
 
@@ -113,7 +63,7 @@ struct ErrorPage: View {
             Label(title, systemImage: "exclamationmark.triangle.fill")
                 .font(.title2.bold()).foregroundStyle(Palette.icon(.down))
             Text(detail).textSelection(.enabled).font(.system(size: 13, design: .monospaced))
-            Button("Copy Details") { copyToPasteboard("\(title)\n\(detail)\n") }
+            Button("Copy details") { copyToPasteboard("\(title)\n\(detail)\n") }
         }
     }
 }
@@ -170,6 +120,8 @@ struct ConfirmSheet: View {
                 buttons(go: "Uninstall", enabled: typed == "uninstall") { model.run(Placement.uninstall) }
             case .reinstall(let c):
                 Text("Reinstall nice-dns?").font(.title3.bold())
+                Text("The new stack is prepared first; the running one is replaced only when it is ready, and comes back if anything fails.")
+                    .fixedSize(horizontal: false, vertical: true)
                 Picker("Tor proxy", selection: $variant) { Text("haproxy").tag("haproxy"); Text("socat").tag("socat") }
                 Picker("Pi-hole image", selection: $pihole) { Text("standard").tag("standard"); Text("hardened").tag("hardened") }
                 TextField("Branch", text: $branch).textFieldStyle(.roundedBorder)
@@ -184,7 +136,7 @@ struct ConfirmSheet: View {
                 buttons(go: "Reinstall", enabled: true) { model.run(Placement.reinstall) }
             case .update(let commit):
                 Text("Install the update?").font(.title3.bold())
-                Text("A different version is available" + (commit.map { ": " + shortCommit($0) } ?? "") + ". The branch's current commit is installed like a reinstall.")
+                Text("The branch's commit\(commit.map { " " + shortCommit($0) } ?? "") is installed like a reinstall, with the recorded choices. The stack restarts.")
                     .fixedSize(horizontal: false, vertical: true)
                 buttons(go: "Install", enabled: true, cancel: "Not now") { model.run(Placement.update) }
             case .switchTo(let id):
@@ -201,8 +153,8 @@ struct ConfirmSheet: View {
     private func buttons(go: String, enabled: Bool, cancel: String = "Cancel", action: @escaping () -> Void) -> some View {
         HStack {
             Spacer()
-            Button(cancel) { model.confirm = nil }.keyboardShortcut(.cancelAction)
-            Button(go) { model.confirm = nil; action() }.keyboardShortcut(.defaultAction).disabled(!enabled)
+            Button(cancel) { model.answered() }.keyboardShortcut(.cancelAction)
+            Button(go) { model.answered(); action() }.keyboardShortcut(.defaultAction).disabled(!enabled)
         }
     }
 }

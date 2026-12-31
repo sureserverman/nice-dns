@@ -5,8 +5,9 @@
 #
 #   check             swift build, then KitCheck
 #   app               assemble and sign build/nice-dns.app (make)
-#   screenshot <dir>  build the app, draw its window and its menu panel once
-#                     per status fixture, and copy the pictures into <dir>
+#   screenshot <dir>  build the app, draw its window, Settings and its menu
+#                     panel once per status fixture (no Settings where nothing
+#                     is installed), and copy the pictures into <dir>
 #
 # It touches nothing else on the mac, and refuses while nice-dns is being
 # installed or rebuilt there: a build then takes the memory the stack needs.
@@ -66,7 +67,8 @@ chmod 755 build/shots-bin/nice-dns
 shot() {
   sudo -n launchctl asuser "$(id -u)" sudo -n -u "$(id -un)" env HOME="$HOME" \
     PATH="$PWD/build/shots-bin:/usr/bin:/bin" SHOT_FIXTURE="$1" SHOT_EXIT="$2" \
-    build/nice-dns.app/Contents/MacOS/NiceDNSGUI "$3" "$PWD/build/shots/$4" </dev/null
+    NICE_DNS_GUI_NOW=1794251940 \
+    build/nice-dns.app/Contents/MacOS/NiceDNSGUI "$3" "$PWD/build/shots/$4" "${@:5}" </dev/null
 }
 for f in "$fixtures"/status-*.tsv; do
   n="$(basename "$f" .tsv)"
@@ -74,6 +76,7 @@ for f in "$fixtures"/status-*.tsv; do
   if grep -q "^install$(printf '\t')installed$(printf '\t')no$" "$f"; then code=1; fi
   shot "$f" "$code" --screenshot "$n-window.png"
   shot "$f" "$code" --screenshot-panel "$n-panel.png"
+  if [ "$code" -eq 0 ]; then shot "$f" "$code" --screenshot "$n-settings.png" --view settings; fi
 done
 SHOTS
     rsync -a -e 'ssh -o BatchMode=yes' "$MAC:$DEST/gui/mac/build/shots/" "$OUT/"

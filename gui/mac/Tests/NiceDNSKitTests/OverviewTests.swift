@@ -1,7 +1,7 @@
 import XCTest
 @testable import NiceDNSKit
 
-/// The Overview builders (GUI spec sections 3 to 7).
+/// The page and the wording of its parts.
 final class OverviewTests: XCTestCase {
     var ok = Status()
     var stale = Status()
@@ -34,7 +34,6 @@ final class OverviewTests: XCTestCase {
         XCTAssertFalse("\(st)".contains("stale 942"))
         let off = hero(tweak(stale) { $0.controller.schedule = "stopped" }, now: 1794251828 + 942)
         XCTAssertEqual(off.title, "Automatic checks are off")
-        XCTAssertEqual(off.action, .turnOn)
         let owner = hero(tweak(ok) { setVerdict(&$0, "dns-owner", "unhealthy") }, now: now)
         XCTAssertEqual(owner.title, "This computer is not using nice-dns")
         XCTAssertEqual(hero(tweak(ok) { setVerdict(&$0, "filtering", "unhealthy") }, now: now).title, "DNS works, but ads are not blocked")
@@ -59,20 +58,30 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(pathLine(ok), "Pi-hole › Unbound › Tor › Cloudflare onion")
     }
 
-    func testAttentionRowsAndGroups() {
-        XCTAssertTrue(attentionRows(ok).isEmpty)
-        let bad = tweak(ok) { setVerdict(&$0, "route:cloudflare-onion", "unhealthy") }
-        let rows = attentionRows(bad)
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].headline, "The Cloudflare onion route is not answering")
-        XCTAssertEqual(rows[0].reason, "rcode NOERROR in 0 ms via tor-socat:18531 as tor.cloudflare-dns.com")
-        let groups = checkGroups(ok)
-        XCTAssertEqual(groups.map(\.id), ["this-computer", "services", "routes"])
-        XCTAssertEqual(groups.map(\.passing), [5, 6, 4])
-        XCTAssertTrue(checkGroups(bad)[2].startsExpanded)
-        let other = checkGroups(tweak(ok) { $0.obs.append(Obs(name: "new-thing", verdict: "healthy", ms: nil, reason: "fine")) })
-        XCTAssertEqual(other.last?.id, "other")
-        XCTAssertEqual(other.last?.rows.first?.id, "new-thing")
+    func testPage() {
+        let b = pageBody(ok, now: now)
+        XCTAssertNil(b.card)
+        XCTAssertTrue(b.runChecks)
+        XCTAssertEqual(b.lastRepairTitle, "Last repair 1 h ago")
+        let homes = (PathNodeID.allCases.map(Optional.some) + [nil]).flatMap { b.checks(of: $0) }
+        XCTAssertEqual(homes.count, ok.obs.count)
+        let bad = pageBody(tweak(ok) { setVerdict(&$0, "route:cloudflare-onion", "unhealthy") }, now: now)
+        XCTAssertEqual(bad.level, .attention)
+        XCTAssertEqual(bad.checks.first?.id, "route:cloudflare-onion")
+        XCTAssertEqual(bad.checks.first?.state, "Failing")
+    }
+
+    func testAChangeUnderWayHidesOldResults() {
+        let b = pageBody(tweak(ok) { $0.controller.held = now - 120; setVerdict(&$0, "dns-owner", "unhealthy") }, now: now)
+        XCTAssertEqual(b.level, .held)
+        XCTAssertNil(b.card)
+        XCTAssertTrue(b.path.nodes.allSatisfy { $0.tone == .neutral })
+    }
+
+    func testOpenStepFollowsTheProblem() {
+        XCTAssertEqual(openStep(nil, was: nil, is: .tor), .tor)
+        XCTAssertNil(openStep(.tor, was: .tor, is: nil))
+        XCTAssertEqual(openStep(.pihole, was: .tor, is: .tor), .pihole)
     }
 
     func testRepairRowsCollapseTheJournal() {
@@ -86,15 +95,15 @@ final class OverviewTests: XCTestCase {
     func testUpdateRowText() {
         XCTAssertEqual(updateRowText(ok, now: now).title, "Not checked yet")
         let a = updateRowText(update, now: 1794251900 + 21 * 60)
-        XCTAssertEqual(a.title, "Update available")
-        XCTAssertEqual(a.subtitle, "Branch main is now at 0f6a6e7c3d2b, found 21 min ago.")
-        XCTAssertEqual(a.button, .install)
+        XCTAssertEqual(a.title, "Updates")
+        XCTAssertEqual(a.subtitle, "Last checked 21 min ago. nice-dns checks twice a day.")
+        XCTAssertTrue(pageBody(update, now: now).differentVersion)
         let cur = tweak(ok) { $0.update.result = .current; $0.update.neverChecked = false; $0.update.checkedAt = 1000 }
         XCTAssertEqual(updateRowText(cur, now: 1600).subtitle, "Branch main, checked 10 min ago. nice-dns checks twice a day.")
         XCTAssertEqual(updateRowText(tweak(cur) { $0.update.auto = "stopped" }, now: 1600).subtitle, "Branch main, checked 10 min ago.")
     }
 
-    func testSetupAndActionBarText() {
+    func testSettingsAndActionBarText() {
         XCTAssertEqual(versionRow(ok).title, "Installed 9 November 2026")
         XCTAssertEqual(versionRow(update).subtitle, "Branch main at 4b5432d1e0a9")
         XCTAssertEqual(adminSubtitle(ok), "Blocklists and query log at localhost:8880/admin")

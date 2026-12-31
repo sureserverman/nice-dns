@@ -82,6 +82,9 @@ public struct Controller: Equatable {
     public var verdict: String?
     public var stale: Stale?
     public var schedule: String?
+    /// Since when a running install, restart or other change has stopped the
+    /// passes; nil when none runs.
+    public var held: UInt64?
 }
 
 /// One `obs<TAB>name<TAB>verdict<TAB>ms<TAB>reason` record.
@@ -214,6 +217,7 @@ public struct Status: Equatable {
                 case "verdict": s.controller.verdict = val
                 case "stale": s.controller.stale = Stale.parse(val)
                 case "schedule": s.controller.schedule = val
+                case "held": s.controller.held = UInt64(val)
                 default: break
                 }
             case "obs" where f.count >= 5:
