@@ -279,6 +279,19 @@ nd_install_state_dir() {
   esac
 }
 
+# _nd_inst_step <1|2|3|4|rollback>: the install's step lines, on stdout, each
+# printed when its step starts. The UIs read them (docs/cli-contract.md), so a
+# change here is a change to the contract.
+_nd_inst_step() {
+  case "$1" in
+    1) echo "▸ Step 1/4 prepare: Prepare the new images" ;;
+    2) echo "▸ Step 2/4 replace: Replace the running stack" ;;
+    3) echo "▸ Step 3/4 connect: Wait for Tor to connect" ;;
+    4) echo "▸ Step 4/4 confirm: Confirm that DNS answers" ;;
+    rollback) echo "▸ Step rollback: Put the earlier stack back" ;;
+  esac
+}
+
 # nd_install_begin <linux|macos> <entrypoint> <standard|hardened> <variant> <branch>:
 # records the staged source, allocates the generation and writes its manifest.
 nd_install_begin() {
@@ -289,6 +302,7 @@ nd_install_begin() {
   case "${ND_INST_ORIGIN:-}" in checkout|clone) ;; *) _nd_inst_err "the source tree was not staged"; return 1 ;; esac
   [ -d "${ND_INST_SRC:-}" ] || { _nd_inst_err "no source tree at '${ND_INST_SRC:-}'"; return 1; }
   ND_INST_TREE="$ND_INST_SRC"
+  _nd_inst_step 1
   # Before anything changes: a late refusal had already updated packages, begun
   # a generation and tagged images (live 2026-10-31).
   if [ "$ND_INST_PIHOLE" = hardened ]; then _nd_inst_hardened_base_dir >/dev/null || return 1; fi
@@ -1256,6 +1270,7 @@ nd_install_verify_pin() {
 
 # _nd_inst_begin_interruption: from here a failure rolls back.
 _nd_inst_begin_interruption() {
+  _nd_inst_step 2
   ND_INST_PHASE=interrupted ND_INST_PINNED=0
   trap '_nd_inst_exit_trap' EXIT
   trap 'exit 130' INT
@@ -1274,6 +1289,10 @@ _nd_inst_exit_trap() {
   trap - EXIT
   set +e
   if [ "$rc" -ne 0 ] && [ "${ND_INST_PHASE:-}" = interrupted ]; then
+    # Whoever read stdout may be gone, and a write to a pipe nobody reads ends
+    # this shell before the rollback: a subshell tries it, and on a failure
+    # the rollback's own output goes nowhere.
+    ( _nd_inst_step rollback ) 2>/dev/null || exec >/dev/null
     echo "✗ The install failed after the stack was interrupted (exit $rc); rolling back." >&2
     _nd_inst_rollback
   elif [ "$rc" -ne 0 ]; then
@@ -2605,7 +2624,9 @@ nd_install_linux_activate() {
   # Quadlets, the bridge selection, the pod start and the controller install
   # (whose own self-check must pass before it replaces anything).
   ( cd "$ND_INST_TREE" && ./deb/persistent-podman.sh "$ND_INST_VARIANT" "$ND_INST_PIHOLE" )
+  _nd_inst_step 3
   nd_install_wait_ready
+  _nd_inst_step 4
   nd_install_controller_self_check
   nd_install_linux_pin
   nd_install_verify_pin
@@ -3260,7 +3281,9 @@ nd_install_macos_activate() {
   nd_install_seed_route
   nd_install_macos_fresh_datapath
   nd_install_macos_run_stack
+  _nd_inst_step 3
   nd_install_wait_ready
+  _nd_inst_step 4
   # persist.sh installs the controller, runs the installed copy's self-check
   # and only then loads the start-container agent, whose first run pins every
   # network service: that load is the cutover on macOS. The self-check and the
