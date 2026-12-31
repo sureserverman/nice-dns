@@ -136,7 +136,7 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   proxy keeps resolving. It uses `tls-cert-bundle: "/etc/ssl/cert.pem"`
   (unbound/etc/unbound.conf:132). The entrypoint refuses to start Unbound
   unless the include holds exactly one root forward-zone over TLS with one
-  `ADDR1280ORT#TLS-NAME` forwarder and `forward-first: no`, plus the route
+  `ADDR@PORT#TLS-NAME` forwarder and `forward-first: no`, plus the route
   marker, and unless the main config names no other root forward-zone or
   stub-zone (unbound/start.sh:144-187, unbound/start.sh:331-334)
   [PRIV-NO-DIRECT] [SEC-TLS-NAME].
