@@ -186,6 +186,10 @@ t_ui_is_handed_to_the_installer() {
   up_world Linux; up_remote "$UP_REMOTE"
   cl_run "$CL_TREE/nice-dns" update --ui terminal
   assert_eq "ui terminal" "$(cl_calls '^ui ')" "update hands it on"
+  up_world Linux; up_remote "$UP_LOCAL"; : >"$CL_LOG"
+  cl_run "$CL_TREE/nice-dns" update --ui terminal
+  assert_rc 0 "$CL_RC" "update --ui on a current install: $CL_ERR"
+  assert_eq "ui terminal" "$(cl_calls '^ui ')" "a current install still gets the UI asked for"
   cl_world Darwin
   for v in terminal none; do
     cl_run "$CL_TREE/nice-dns" install --ui "$v"

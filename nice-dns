@@ -593,7 +593,8 @@ cmd_update() {
     printf 'available %s\n' "$(update_short)"
     return 10
   fi
-  if [ "$ND_CLI_UP_RESULT" = current ] && [ "$force" = 0 ]; then
+  # A UI asked for by name is something to do on a current install too.
+  if [ "$ND_CLI_UP_RESULT" = current ] && [ "$force" = 0 ] && [ -z "$ND_CLI_UI" ]; then
     echo "already current"
     return 0
   fi
