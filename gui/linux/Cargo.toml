@@ -2,7 +2,7 @@
 name = "nice-dns-gui"
 version = "0.3.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.85"
 description = "GTK4/libadwaita desktop GUI for nice-dns on Linux; reads only the nice-dns command contract"
 publish = false
 
@@ -14,9 +14,3 @@ libadwaita = { version = "0.7", features = ["v1_5"] }
 [[bin]]
 name = "nice-dns-gui"
 path = "src/main.rs"
-
-[profile.release]
-overflow-checks = true
-lto = "thin"
-strip = "symbols"
-panic = "abort"

@@ -1,0 +1,12 @@
+# The Linux UIs in one workspace (DEC-035). gui/helper stays outside it, with
+# its own lockfile.
+[workspace]
+resolver = "2"
+members = ["linux"]
+exclude = ["helper"]
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+strip = "symbols"
+panic = "abort"

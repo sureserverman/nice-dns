@@ -84,16 +84,16 @@ jobs:
       - name: Toolchain
         run: cargo --version && rustc --version
       - name: Test
-        run: cargo test --locked --manifest-path gui/linux/Cargo.toml
+        run: cargo test --locked --manifest-path gui/Cargo.toml -p nice-dns-gui
       - name: Build
         env:
           ASSET: ${{ matrix.asset }}
         run: |
           set -o pipefail
-          cargo build --release --locked --manifest-path gui/linux/Cargo.toml
+          cargo build --release --locked --manifest-path gui/Cargo.toml -p nice-dns-gui
           desktop-file-validate gui/share/nice-dns.desktop
           mkdir -p stage dist
-          cp gui/linux/target/release/nice-dns-gui gui/share/nice-dns.desktop gui/share/icons/nice-dns-256.png stage/
+          cp gui/target/release/nice-dns-gui gui/share/nice-dns.desktop gui/share/icons/nice-dns-256.png stage/
           chmod 755 stage/nice-dns-gui
           chmod 644 stage/nice-dns.desktop stage/nice-dns-256.png
           # Same bytes for the same build: sorted, dated at 0, gzip without a name or time.
