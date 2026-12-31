@@ -1778,7 +1778,7 @@ _nd_inst_assets_check() {
   bad="$(awk -F '\t' '
     NR == 1 || /^#/ || NF == 0 { next }
     $1 == "release" && NF == 2 && ($2 == "none" || $2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) { rel++; next }
-    $1 == "asset" && NF == 6 && ($2 == "helper" || $2 == "gui") && ($3 == "linux" || $3 == "macos") && ($4 == "amd64" || $4 == "arm64") \
+    $1 == "asset" && NF == 6 && ($2 == "helper" || $2 == "gui" || ($2 == "tui" && $3 == "linux")) && ($3 == "linux" || $3 == "macos") && ($4 == "amd64" || $4 == "arm64") \
       && index($5, "https://github.com/sureserverman/nice-dns/releases/download/v") == 1 && $5 !~ /[^A-Za-z0-9._\/:-]/ && $5 !~ /\.\./ \
       && length($6) == 64 && $6 !~ /[^0-9a-f]/ { k = $2 " " $3 "/" $4; if (k in seen) { print FNR ": a second " $2 " asset for " $3 "/" $4; next } seen[k] = 1; next }
     { print FNR ": " $0 }

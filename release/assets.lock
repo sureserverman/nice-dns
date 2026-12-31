@@ -15,13 +15,15 @@ schema	nice-dns-assets-lock/1
 #               the Linux GUI with its launcher and icon; on macOS
 #               nice-dns-gui-macos-arm64.zip (gui/mac, Sub-plan 7), the
 #               menu-bar app nice-dns.app
+#               tui: nice-dns-tui-linux-<arch> (gui/tui), the terminal UI of
+#               a machine without a desktop, one static program; Linux only
 #     platform  linux | macos
 #     arch      amd64 | arm64
 #     url       https://github.com/sureserverman/nice-dns/releases/download/<tag>/<file>
 #     sha256    64 lowercase hex digits; an install refuses any other bytes
 #
-# With no asset for a host, an install goes on without the helper or the GUI
-# and says so.
+# With no asset for a host, an install goes on without the helper, the GUI or
+# the terminal UI and says so.
 release	v1.6.0
 asset	helper	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-helper-linux-amd64	e367b1e9c7ef11cd39339847466214265a2c6b2b6f2173db90edfc641b5fcb7e
 asset	helper	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-helper-linux-arm64	abecac024c988029f4ff630b2ee995b9727e32457e9ae29ae23d113bd2ff6c19

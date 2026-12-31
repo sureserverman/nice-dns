@@ -397,13 +397,15 @@ STUB
 # The release assets lock (Sub-plan 5 Task 2.4): its grammar, under gawk and
 # under mawk 1.3.4 (the awk of mint and Ubuntu 24.04), when that is here.
 t_assets_lock_grammar_is_enforced() {
-  local a ok_lock="$CASE_DIR/ok.lock" bad n sha url gurl out awks=awk
+  local a ok_lock="$CASE_DIR/ok.lock" bad n sha url gurl turl out awks=awk
   command -v mawk >/dev/null 2>&1 && awks="awk mawk"
   sha="$(printf 'nice-dns-helper' | sha256sum | cut -d' ' -f1)"
   url=https://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-helper-linux-amd64
   gurl=https://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-gui-linux-amd64.tar.gz
-  # A helper and a GUI (Sub-plan 6 Task 2.1) for the same host are two assets.
-  printf 'schema\tnice-dns-assets-lock/1\n# a comment\nrelease\tv1.0.0\nasset\thelper\tlinux\tamd64\t%s\t%s\nasset\tgui\tlinux\tamd64\t%s\t%s\n' "$url" "$sha" "$gurl" "$sha" >"$ok_lock"
+  turl=https://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-tui-linux-amd64
+  # A helper, a GUI (Sub-plan 6 Task 2.1) and a terminal UI for the same host
+  # are three assets.
+  printf 'schema\tnice-dns-assets-lock/1\n# a comment\nrelease\tv1.0.0\nasset\thelper\tlinux\tamd64\t%s\t%s\nasset\tgui\tlinux\tamd64\t%s\t%s\nasset\ttui\tlinux\tamd64\t%s\t%s\nasset\ttui\tlinux\tarm64\t%s\t%s\n' "$url" "$sha" "$gurl" "$sha" "$turl" "$sha" "${turl%amd64}arm64" "$sha" >"$ok_lock"
   for a in $awks; do
     mkdir -p "$CASE_DIR/bin-$a"; ln -sf "$(command -v "$a")" "$CASE_DIR/bin-$a/awk"
     for f in "$NICE_DNS_ROOT/release/assets.lock" "$ok_lock"; do
@@ -431,8 +433,10 @@ schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nasset\tother\tlinux\tamd64\t$ur
 schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nasset\thelper\tlinux\tamd64\t$url\t$sha\nasset\thelper\tlinux\tamd64\t$url\t$sha\n
 schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nimage\tx\n
 schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nasset\tgui\tlinux\tamd64\t$gurl\t$sha\nasset\tgui\tlinux\tamd64\t$gurl\t$sha\n
+schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nasset\ttui\tlinux\tamd64\t$turl\t$sha\nasset\ttui\tlinux\tamd64\t$turl\t$sha\n
+schema\tnice-dns-assets-lock/1\nrelease\tv1.0.0\nasset\ttui\tmacos\tarm64\t$turl\t$sha\n
 LOCKS
-    assert_eq 13 "$n" "$a: every malformed lock was tried"
+    assert_eq 15 "$n" "$a: every malformed lock was tried"
   done
   # An install from a tree with a malformed assets lock is refused before it
   # changes anything.
@@ -453,6 +457,11 @@ t_assets_refresh_script_checks_and_writes() {
   for n in linux-amd64 linux-arm64; do
     printf 'gui %s\n' "$n" >"$w/rel/v1.0.0/nice-dns-gui-$n.tar.gz"
     (cd "$w/rel/v1.0.0" && sha256sum "nice-dns-gui-$n.tar.gz" >"nice-dns-gui-$n.tar.gz.sha256")
+  done
+  # The terminal UI, a plain program.
+  for n in linux-amd64 linux-arm64; do
+    printf 'tui %s\n' "$n" >"$w/rel/v1.0.0/nice-dns-tui-$n"
+    (cd "$w/rel/v1.0.0" && sha256sum "nice-dns-tui-$n" >"nice-dns-tui-$n.sha256")
   done
   # The macOS app's zip (Sub-plan 7 Task 2.1).
   printf 'gui macos\n' >"$w/rel/v1.0.0/nice-dns-gui-macos-arm64.zip"
@@ -475,7 +484,8 @@ STUB
   assert_eq "$(cat "$NICE_DNS_ROOT/release/assets.lock")" "$(cat "$w/assets.lock")" "without --write the lock is untouched"
   out="$(PATH="$b:$PATH" bash "$NICE_DNS_ROOT/scripts/update-assets-lock.sh" --lock "$w/assets.lock" --write 2>&1)"; rc=$?
   assert_rc 0 "$rc" "--write: $out"
-  assert_eq 6 "$(grep -c '^asset' "$w/assets.lock")" "--write records the six assets"
+  assert_eq 8 "$(grep -c '^asset' "$w/assets.lock")" "--write records the eight assets"
+  assert_match "$(printf 'asset\ttui\tlinux\tarm64\thttps://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-tui-linux-arm64\t')$(cut -d' ' -f1 "$w/rel/v1.0.0/nice-dns-tui-linux-arm64.sha256")$" "$(cat "$w/assets.lock")" "and the terminal UI's rows"
   assert_match "$(printf 'asset\tgui\tmacos\tarm64\thttps://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-gui-macos-arm64.zip\t')$(cut -d' ' -f1 "$w/rel/v1.0.0/nice-dns-gui-macos-arm64.zip.sha256")$" "$(cat "$w/assets.lock")" "and the macOS app's row"
   assert_match "$(printf 'asset\tgui\tlinux\tamd64\thttps://github.com/sureserverman/nice-dns/releases/download/v1.0.0/nice-dns-gui-linux-amd64.tar.gz\t')$(cut -d' ' -f1 "$w/rel/v1.0.0/nice-dns-gui-linux-amd64.tar.gz.sha256")$" "$(cat "$w/assets.lock")" "and the GUI's rows"
   assert_match "$(printf '^release\tv1\\.0\\.0$')" "$(cat "$w/assets.lock")" "and the release"
