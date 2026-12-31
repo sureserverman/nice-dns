@@ -4,6 +4,7 @@
 
 mod action_bar;
 mod log_pane;
+mod page;
 mod theme;
 mod window;
 
@@ -20,10 +21,11 @@ use adw::prelude::*;
 use libadwaita as adw;
 
 use nice_dns_core::model::{self, View};
+use nice_dns_core::level::NodeId;
 use nice_dns_core::{actions, words};
 
 const USAGE: &str =
-    "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view overview|checks|setup] [--run <id>] | --run-action <id> --exit | --probe <id>]";
+    "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view main|settings] [--dark] [--width <px>] [--run <id>] | --run-action <id> --exit | --probe <id>|steps]";
 
 /// Run the status command once; the exit code and the one line `--check`
 /// prints.
@@ -118,39 +120,66 @@ fn run_window() -> ExitCode {
     app.run_with_args::<&str>(&[])
 }
 
-/// `--screenshot <png> [--view <name>] [--run <id>]`: read the status once,
-/// show the window (on view `overview`, `checks` or `setup`), optionally start
-/// action `id` with no dialog (so the bar can be drawn running, finished or
-/// failed), render it into `png` and exit (0, or 1 with the reason on
-/// stderr). A hook for tests and proofs; it needs a display (Xvfb will do).
-fn run_screenshot(png: PathBuf, view: Option<String>, run: Option<String>) -> ExitCode {
+/// The flags after `--screenshot <png>`, each at most once.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shot {
+    /// `--view settings`: with Settings open (`main`: without).
+    settings: Option<bool>,
+    dark: bool,
+    /// The window's width; its smallest is 360.
+    width: Option<i32>,
+    /// An action to start, with no dialog, so the bar can be drawn running,
+    /// finished or failed.
+    run: Option<String>,
+}
+
+/// `--screenshot <png> [--view main|settings] [--dark] [--width <px>] [--run
+/// <id>]`: read the status once, show the window, render it into `png` and
+/// exit (0, or 1 with the reason on stderr). A hook for tests and proofs; it
+/// needs a display (Xvfb will do).
+fn run_screenshot(png: PathBuf, shot: Shot) -> ExitCode {
     if let Err(code) = display_or_exit() {
         return code;
     }
+    // Never the desktop's own appearance: a picture is the same everywhere.
+    let scheme = if shot.dark { adw::ColorScheme::ForceDark } else { adw::ColorScheme::ForceLight };
+    adw::StyleManager::default().set_color_scheme(scheme);
     let app = application(false);
     let code = Rc::new(Cell::new(1i32));
     let c = Rc::clone(&code);
     app.connect_activate(move |app| {
         let ui = window::Ui::new(app);
-        let (page, status) = window::read_page();
-        ui.show(page, status);
-        if let Some(v) = &view {
-            ui.select_view(v);
+        if let Some(w) = shot.width {
+            ui.set_width(w);
         }
+        let (page, status) = page::read_page();
+        ui.show(page, status);
         ui.window.present();
-        if let Some(id) = &run {
+        if let Some(id) = &shot.run {
             ui.run(id, None);
         }
         let (app, c, png) = (app.clone(), Rc::clone(&c), png.clone());
         // Give the window a frame or two to lay out before rendering it (and
         // a running action a moment to say something).
-        let wait = if run.is_some() { 1600 } else { 800 };
-        glib::timeout_add_local_once(Duration::from_millis(wait), move || {
+        let (settings, wait) = (shot.settings == Some(true), if shot.run.is_some() { 1600 } else { 800 });
+        glib::spawn_future_local(async move {
+            let pause = |ms| glib::timeout_future(Duration::from_millis(ms));
+            // A busy machine draws the window late.
+            for _ in 0..50 {
+                if ui.has_drawn() {
+                    break;
+                }
+                pause(100).await;
+            }
+            if settings {
+                ui.open_settings();
+            }
+            pause(wait).await;
             match ui.save_png(&png) {
                 Ok(()) => c.set(0),
                 Err(e) => eprintln!("nice-dns-gui: screenshot: {e}"),
             }
-            ui.window.close();
+            ui.window.destroy();
             app.quit();
         });
     });
@@ -171,7 +200,7 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
         });
     } else if let Some((sel, idx)) = words::selector_for(&id) {
         let want = format!("selector-{}", sel.kind);
-        walk(ui.window.upcast_ref(), &mut |w| {
+        ui.walk(&mut |w| {
             if let Some(c) = w.downcast_ref::<adw::ComboRow>() {
                 if c.widget_name() == want {
                     c.set_selected(idx as u32);
@@ -183,6 +212,9 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
         click_in_dialog(&ui, if cancel { "Not now" } else { "Switch" });
     } else {
         ui.act(&id);
+        if id == "reinstall" {
+            click_in_dialog(&ui, "Reinstall");
+        }
     }
     println!("{}", probe_report(&ui, "during"));
     if ui.is_busy() {
@@ -194,7 +226,13 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
         println!("close-while-busy: {}", if ui.window.is_visible() { "refused" } else { "closed" });
     }
     let started = std::time::Instant::now();
+    let mut steps = ui.steps_summary();
     glib::timeout_add_local(Duration::from_millis(100), move || {
+        let now = ui.steps_summary();
+        if now != steps {
+            println!("steps: {now}");
+            steps = now;
+        }
         if !ui.settled() && started.elapsed() < Duration::from_secs(60) {
             return glib::ControlFlow::Continue;
         }
@@ -220,7 +258,8 @@ fn probe_pick(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>, id: S
 
 /// `NICE_DNS_GUI_PROBE_REDRAW=1` with a selector id: before the pick, a status
 /// read that changes the page must leave the person's selector alone. First
-/// with its list open (`popup: opened=<yes|no> same=<yes|no> open=<yes|no>`;
+/// with Settings only open (`read: same=<yes|no> said=<text> now=<text>`, the
+/// text of its row about updates before and after), then with its list open (`popup: opened=<yes|no> same=<yes|no> open=<yes|no>`;
 /// `opened` is whether the list opened before the read), then with the
 /// switch question open (`redraw: same=<yes|no> <kind>=<value> dialog=<heading>`),
 /// which it then answers Not now. `same` is whether the selector is still the
@@ -240,6 +279,11 @@ fn probe_redraws(ui: Rc<window::Ui>, kind: &'static str, idx: usize, then: impl 
                 p
             })
         };
+        let row = |ui: &window::Ui| ui.updates_summary();
+        let (before, said) = (id_of(&ui), row(&ui));
+        ui.refresh();
+        settle().await;
+        println!("read: same={} said={} now={}", yes(before.is_some() && id_of(&ui) == before), said, row(&ui));
         let popover = popover_of(&ui);
         let before = id_of(&ui);
         // Wait until the list is really open (a loaded host maps it late).
@@ -292,7 +336,7 @@ fn yes(b: bool) -> &'static str {
 fn find_combo(ui: &window::Ui, kind: &str) -> Option<adw::ComboRow> {
     let want = format!("selector-{kind}");
     let mut found = None;
-    walk(ui.window.upcast_ref(), &mut |w| {
+    ui.walk(&mut |w| {
         if let Some(c) = w.downcast_ref::<adw::ComboRow>() {
             if c.widget_name() == want {
                 found = Some(c.clone());
@@ -318,7 +362,7 @@ fn run_action(id: String) -> ExitCode {
     let c = Rc::clone(&code);
     app.connect_activate(move |app| {
         let ui = window::Ui::new(app);
-        let (page, status) = window::read_page();
+        let (page, status) = page::read_page();
         ui.show(page, status);
         ui.window.present();
         let (app, c, pane_ui) = (app.clone(), Rc::clone(&c), Rc::clone(&ui));
@@ -360,10 +404,11 @@ fn walk(w: &gtk4::Widget, f: &mut dyn FnMut(&gtk4::Widget)) {
 /// many parts are dimmed (old results).
 fn probe_report(ui: &window::Ui, when: &str) -> String {
     let (mut controls, mut disabled, mut greyed) = (0, 0, 0);
+    let mut fixes: Vec<String> = Vec::new();
     let mut switch = "none".to_string();
-    walk(ui.window.upcast_ref(), &mut |w| {
+    ui.walk(&mut |w| {
         let name = w.widget_name();
-        if name == "bridges" || name == "auto-checks" || name == "turn-on" || name.starts_with("selector-") || actions::lookup(&name).is_some() {
+        if name == "bridges" || name == "auto-checks" || name.starts_with("fix-") || name.starts_with("selector-") || offers_action(w, &name) {
             controls += 1;
             if !w.is_sensitive() {
                 disabled += 1;
@@ -374,6 +419,9 @@ fn probe_report(ui: &window::Ui, when: &str) -> String {
                 switch = if sw.is_active() { "on" } else { "off" }.into();
             }
         }
+        if let Some(id) = name.strip_prefix("fix-") {
+            fixes.push(id.into());
+        }
         if w.has_css_class("nd-dim") {
             greyed += 1;
         }
@@ -382,18 +430,112 @@ fn probe_report(ui: &window::Ui, when: &str) -> String {
     let alert = ui.window.visible_dialog().and_then(|d| d.downcast::<adw::AlertDialog>().ok());
     let dialog = alert.as_ref().and_then(|d| d.heading()).map_or("none".to_string(), |h| h.replace(' ', "_"));
     let body = alert.as_ref().map_or(String::new(), |d| d.body().to_string());
+    let fixes = if fixes.is_empty() { "none".to_string() } else { fixes.join(",") };
     format!(
-        "{when}: controls={controls} disabled={disabled} switch={switch} proxy={proxy} pihole={pihole} greyed={greyed} level={} dialog={dialog} page={} body={body}",
+        "{when}: controls={controls} disabled={disabled} switch={switch} proxy={proxy} pihole={pihole} greyed={greyed} fixes={fixes} step={} level={} dialog={dialog} page={} body={body}",
+        ui.step_summary(),
         ui.level_summary(),
         ui.page_summary()
     )
+}
+
+/// Every text a person can see or scroll to on the window, `|` between two.
+fn page_text(ui: &window::Ui) -> String {
+    let mut out = Vec::new();
+    walk(ui.window.upcast_ref(), &mut |w| {
+        if let Some(l) = w.downcast_ref::<gtk4::Label>().filter(|l| l.is_mapped() && !l.text().is_empty()) {
+            out.push(l.text().replace('\n', " "));
+        }
+    });
+    out.join("|")
+}
+
+/// The checks listed in `group` (a step's word, or `other`): `<id>=<reason>`,
+/// `|` between two.
+fn checks_in(ui: &window::Ui, group: &str) -> String {
+    let want = format!("checks:{group}");
+    let mut out = Vec::new();
+    walk(ui.window.upcast_ref(), &mut |list| {
+        if list.widget_name() == want {
+            walk(list, &mut |w| {
+                if let (Some(id), Some(r)) = (w.widget_name().strip_prefix("check:"), w.downcast_ref::<adw::ActionRow>()) {
+                    out.push(format!("{id}={}", r.subtitle().unwrap_or_default()));
+                }
+            });
+        }
+    });
+    out.join("|")
+}
+
+/// `--probe steps`: give each step of the lookup path the keyboard focus,
+/// press it as Enter does and print the checks under it (`step <id>: ...`),
+/// then those of the last group (`other: ...`); the last step pressed again
+/// prints `closed: ` and what is still under it.
+fn probe_steps(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>) {
+    glib::spawn_future_local(async move {
+        let press = |id: &'static str| {
+            let (want, mut found) = (format!("step:{id}"), None);
+            walk(ui.window.upcast_ref(), &mut |w| {
+                if w.widget_name() == want {
+                    found = Some(w.clone());
+                }
+            });
+            // GTK holds a button down for 250 ms when a key presses it.
+            let pressed = found.is_some_and(|w| w.grab_focus() && w.activate());
+            async move {
+                glib::timeout_future(Duration::from_millis(400)).await;
+                pressed
+            }
+        };
+        let mut ok = true;
+        // The one open by itself is closed first, so that each press opens.
+        if let Some(open) = NodeId::ALL.iter().map(|n| n.id()).find(|id| *id == ui.step_summary()) {
+            ok &= press(open).await;
+        }
+        for n in NodeId::ALL {
+            ok &= press(n.id()).await;
+            println!("step {}: {}", n.id(), checks_in(&ui, ui.step_summary()));
+        }
+        println!("other: {}", checks_in(&ui, "other"));
+        ok &= press(NodeId::Resolver.id()).await;
+        println!("closed: {}", checks_in(&ui, NodeId::Resolver.id()));
+        c.set(if ok { 0 } else { 3 });
+        ui.window.destroy();
+        app.quit();
+    });
+}
+
+/// A widget that offers action `name`: a hidden banner offers nothing.
+fn offers_action(w: &gtk4::Widget, name: &str) -> bool {
+    actions::lookup(name).is_some() && w.downcast_ref::<adw::Banner>().is_none_or(|b| b.is_revealed())
+}
+
+/// The actions the page and Settings offer by a control of their own (the
+/// card's button is a shortcut), `,` between two.
+fn offers(ui: &window::Ui) -> (String, String) {
+    let (mut page, mut settings) = (Vec::new(), Vec::new());
+    ui.walk(&mut |w| {
+        let name = w.widget_name();
+        let out = if w.ancestor(adw::PreferencesPage::static_type()).is_some() { &mut settings } else { &mut page };
+        match name.as_str() {
+            "bridges" => out.extend(page::BRIDGES_ACTIONS.map(String::from)),
+            "auto-checks" => out.extend(page::AUTO_ACTIONS.map(String::from)),
+            n if offers_action(w, n) => out.push(n.into()),
+            n => {
+                if let Some(sel) = n.strip_prefix("selector-").and_then(|k| [words::PROXY, words::PIHOLE].into_iter().find(|s| s.kind == k)) {
+                    out.extend(sel.actions.map(String::from));
+                }
+            }
+        }
+    });
+    (page.join(","), settings.join(","))
 }
 
 /// The value a selector (`proxy` or `pihole`) shows, or `none`.
 fn selector_value(ui: &window::Ui, kind: &str) -> String {
     let want = format!("selector-{kind}");
     let mut value = "none".to_string();
-    walk(ui.window.upcast_ref(), &mut |w| {
+    ui.walk(&mut |w| {
         if let Some(c) = w.downcast_ref::<adw::ComboRow>() {
             if c.widget_name() == want {
                 if let Some(s) = c.selected_item().and_downcast::<gtk4::StringObject>() {
@@ -423,12 +565,14 @@ fn click_in_dialog(ui: &window::Ui, label: &str) {
 /// `bridges-on`/`bridges-off`; the Proxy or Pi-hole selector for the four
 /// selector ids, which prints a `question` report with the dialog open and
 /// then answers it: Switch, or Not now when `NICE_DNS_GUI_PROBE_ANSWER` is
-/// `cancel`; otherwise the action, dialogs included), prints
-/// a report while it runs, clicks Uninstall (one action at a time: that
+/// `cancel`; otherwise the action, dialogs included, the reinstall's
+/// answered), prints a report while it runs, the bar's step list each time it
+/// changes (`steps: ...`), clicks Uninstall (one action at a time: that
 /// second click must open no dialog and start nothing) and tries to close the window (refused
 /// while an action runs), waits until the action has ended and the
 /// status was read again, prints a last report with the pane's last line, and
-/// exits 0 (3 when it never settles within 60 s). It needs a display.
+/// exits 0 (3 when it never settles within 60 s). It needs a display. With
+/// `steps` for the id it opens the lookup path instead (`probe_steps`).
 fn run_probe(id: String) -> ExitCode {
     if let Err(code) = display_or_exit() {
         return code;
@@ -438,18 +582,23 @@ fn run_probe(id: String) -> ExitCode {
     let c = Rc::clone(&code);
     app.connect_activate(move |app| {
         let ui = window::Ui::new(app);
-        let (page, status) = window::read_page();
+        let (page, status) = page::read_page();
         ui.show(page, status);
-        // The selectors are in Setup: a list only opens on a view that is shown.
-        if words::selector_for(&id).is_some() {
-            ui.select_view("setup");
-        }
         ui.window.present();
+        // The selectors are in Settings: a list only opens on what is shown.
+        if words::selector_for(&id).is_some() {
+            ui.open_settings();
+        }
         let (app, c, id) = (app.clone(), Rc::clone(&c), id.clone());
         glib::timeout_add_local_once(Duration::from_millis(500), move || {
             println!("{}", probe_report(&ui, "before"));
+            println!("text: {}", page_text(&ui));
+            let (page, settings) = offers(&ui);
+            println!("offers page: {page}");
+            println!("offers settings: {settings}");
             let redraw = std::env::var("NICE_DNS_GUI_PROBE_REDRAW").is_ok_and(|v| v == "1");
             match words::selector_for(&id) {
+                None if id == "steps" => probe_steps(ui, app, c),
                 Some((sel, idx)) if redraw => {
                     let u = Rc::clone(&ui);
                     probe_redraws(u, sel.kind, idx, move || probe_pick(ui, app, c, id));
@@ -473,21 +622,31 @@ fn default_renderer(set: Option<&std::ffi::OsStr>) -> Option<&'static str> {
     }
 }
 
-/// The flags after `--screenshot <png>`: `--view overview|checks|setup` and
-/// `--run <id>` (an action that runs a command), each at most once.
-fn screenshot_flags(flags: &[&str]) -> Option<(Option<String>, Option<String>)> {
-    let (mut view, mut run) = (None, None);
+fn screenshot_flags(flags: &[&str]) -> Option<Shot> {
+    let mut shot = Shot::default();
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
-        match (*flag, it.next()) {
-            ("--view", Some(v @ (&"overview" | &"checks" | &"setup"))) if view.is_none() => view = Some(v.to_string()),
-            ("--run", Some(id)) if run.is_none() && actions::lookup(id).and_then(|a| a.program).is_some() => {
-                run = Some(id.to_string())
+        match *flag {
+            "--dark" if !shot.dark => shot.dark = true,
+            "--view" if shot.settings.is_none() => {
+                shot.settings = Some(match *it.next()? {
+                    "main" => false,
+                    "settings" => true,
+                    _ => return None,
+                });
+            }
+            "--width" if shot.width.is_none() => {
+                shot.width = Some(it.next()?.parse().ok().filter(|w| (window::MIN_WIDTH..=4000).contains(w))?);
+            }
+            "--run" if shot.run.is_none() => {
+                let id = *it.next()?;
+                actions::lookup(id).and_then(|a| a.program)?;
+                shot.run = Some(id.to_string());
             }
             _ => return None,
         }
     }
-    Some((view, run))
+    Some(shot)
 }
 
 fn main() -> ExitCode {
@@ -504,7 +663,7 @@ fn main() -> ExitCode {
         }
         ["--check"] => ExitCode::from(run_check()),
         ["--screenshot", png, ref flags @ ..] => match screenshot_flags(flags) {
-            Some((view, run)) => run_screenshot(PathBuf::from(png), view, run),
+            Some(shot) => run_screenshot(PathBuf::from(png), shot),
             None => {
                 eprintln!("{USAGE}");
                 ExitCode::from(2)
@@ -512,7 +671,7 @@ fn main() -> ExitCode {
         },
         ["--run-action", id, "--exit"] => run_action(id.to_string()),
         // Like --run-action: only actions that run a command.
-        ["--probe", id] if actions::lookup(id).and_then(|a| a.program).is_some() => run_probe(id.to_string()),
+        ["--probe", id] if *id == *"steps" || actions::lookup(id).and_then(|a| a.program).is_some() => run_probe(id.to_string()),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -532,16 +691,19 @@ mod tests {
 
     #[test]
     fn window_screenshot_flags() {
-        assert_eq!(screenshot_flags(&[]), Some((None, None)));
-        assert_eq!(screenshot_flags(&["--view", "setup"]), Some((Some("setup".into()), None)));
+        assert_eq!(screenshot_flags(&[]), Some(Shot::default()));
+        assert_eq!(screenshot_flags(&["--view", "settings"]), Some(Shot { settings: Some(true), ..Shot::default() }));
         assert_eq!(
-            screenshot_flags(&["--run", "restart", "--view", "checks"]),
-            Some((Some("checks".into()), Some("restart".into())))
+            screenshot_flags(&["--run", "restart", "--dark", "--view", "main", "--width", "360"]),
+            Some(Shot { settings: Some(false), dark: true, width: Some(360), run: Some("restart".into()) })
         );
         assert_eq!(screenshot_flags(&["--view", "nope"]), None);
         assert_eq!(screenshot_flags(&["--view"]), None);
+        assert_eq!(screenshot_flags(&["--width", "359"]), None, "narrower than the window gets");
+        assert_eq!(screenshot_flags(&["--width", "wide"]), None);
+        assert_eq!(screenshot_flags(&["--dark", "--dark"]), None);
         assert_eq!(screenshot_flags(&["--run", "open-admin"]), None, "an action that runs no command");
-        assert_eq!(screenshot_flags(&["--view", "setup", "--view", "checks"]), None);
+        assert_eq!(screenshot_flags(&["--view", "settings", "--view", "main"]), None);
         assert_eq!(screenshot_flags(&["--other"]), None);
     }
 

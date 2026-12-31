@@ -7,7 +7,7 @@ use nice_dns_core::level::{self, GroupKind, Level, Severity, Tint};
 use nice_dns_core::model::{Status, View};
 use nice_dns_core::problem::{self, Problem};
 use nice_dns_core::runner::{Event, Stream};
-use nice_dns_core::steps::{self, Step};
+use nice_dns_core::steps::{self, Progress};
 use nice_dns_core::words::{self, Selector};
 
 /// The size every screen is made for; a smaller terminal gets only a message.
@@ -59,11 +59,6 @@ pub struct Ask {
 /// The question that stops the running action; no row of the table.
 const STOP: &str = "stop";
 
-/// The steps an install names (`docs/cli-contract.md`), so that the ones to
-/// come can be shown before it reaches them.
-const INSTALL_STEPS: [&str; 4] =
-    ["Prepare the new images", "Replace the running stack", "Wait for Tor to connect", "Confirm that DNS answers"];
-
 /// The most lines of output kept.
 const KEEP: usize = 5000;
 
@@ -72,11 +67,7 @@ const KEEP: usize = 5000;
 pub struct Run {
     pub id: &'static str,
     since: u64,
-    /// The title of every step so far known, and which one is current.
-    pub steps: Vec<String>,
-    pub step: usize,
-    /// The step that puts the earlier stack back, once it began.
-    pub rollback: Option<String>,
+    pub steps: Progress,
     pub lines: Vec<(Stream, String)>,
     /// What the child asks on its terminal.
     pub prompt: Option<String>,
@@ -94,21 +85,6 @@ impl Run {
     /// The last line it printed on `s`.
     pub fn last(&self, s: Stream) -> Option<&str> {
         self.lines.iter().rev().find(|l| l.0 == s && !l.1.trim().is_empty()).map(|l| l.1.trim())
-    }
-
-    fn enter_step(&mut self, s: Step) {
-        let (Some(n), Some(of)) = (s.number, s.total) else {
-            self.rollback = Some(s.title);
-            return;
-        };
-        let (n, of) = (n as usize, (of as usize).min(20));
-        if self.steps.len() != of {
-            self.steps = if of == INSTALL_STEPS.len() { INSTALL_STEPS.map(String::from).to_vec() } else { vec!["…".into(); of] };
-        }
-        if let Some(t) = self.steps.get_mut(n - 1) {
-            *t = s.title;
-            self.step = n;
-        }
     }
 }
 
@@ -261,14 +237,9 @@ impl App {
         problem::problem(self.status()?, self.now)
     }
 
-    /// The level the headline says. A check that fails while the card says DNS
-    /// works does not make it "down".
+    /// The level the headline says.
     pub fn level(&self) -> Option<Level> {
-        let level = level::level(self.status()?);
-        Some(match self.problem() {
-            Some(p) if level == Level::Down && !p.down => Level::Attention,
-            _ => level,
-        })
+        Some(problem::shown_level(level::level(self.status()?), self.problem().as_ref()))
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -408,9 +379,7 @@ impl App {
         self.run = Some(Run {
             id,
             since: self.now,
-            steps: Vec::new(),
-            step: 0,
-            rollback: None,
+            steps: Progress::default(),
             lines: Vec::new(),
             prompt: None,
             end: None,
@@ -425,7 +394,7 @@ impl App {
             Event::Line(s, l) => {
                 let l = clean(&l);
                 if let Some(step) = steps::parse(&l).filter(|_| s == Stream::Stdout) {
-                    r.enter_step(step);
+                    r.steps.enter(step);
                 }
                 if r.lines.len() == KEEP {
                     r.lines.remove(0);

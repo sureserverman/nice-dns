@@ -396,10 +396,6 @@ pub fn attention(s: &Status) -> Vec<CheckRow> {
     rows
 }
 
-pub fn attention_title(n: usize) -> String {
-    if n == 1 { "1 check needs attention".into() } else { format!("{n} checks need attention") }
-}
-
 /// One of the Checks view's expandable groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
@@ -1418,8 +1414,6 @@ mod tests {
         assert_eq!(rows[2].headline, "The Cloudflare onion route is not answering");
         assert_eq!(rows[2].reason, "no answer via tor-socat:18531 as tor.cloudflare-dns.com");
         assert!(attention(&st(INSTALLED)).is_empty());
-        assert_eq!(attention_title(1), "1 check needs attention");
-        assert_eq!(attention_title(3), "3 checks need attention");
     }
 
     #[test]

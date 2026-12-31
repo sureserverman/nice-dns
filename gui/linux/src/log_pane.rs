@@ -117,11 +117,6 @@ impl LogPane {
         self.append(text, tag);
     }
 
-    /// The latest output line that says something.
-    pub fn last_line(&self) -> Option<String> {
-        self.lines.borrow().iter().rev().find(|l| !l.trim().is_empty()).cloned()
-    }
-
     /// The action's answer: the last line on stdout that says something.
     pub fn last_stdout_line(&self) -> Option<String> {
         self.last_stdout.borrow().clone()

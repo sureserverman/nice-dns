@@ -41,3 +41,46 @@ pub fn parse(line: &str) -> Option<Step> {
     };
     Some(Step { number, total, id: id.into(), title: title.into() })
 }
+
+/// The steps an install names (`docs/cli-contract.md`), so that the ones to
+/// come can be shown before it reaches them.
+const INSTALL: [&str; 4] =
+    ["Prepare the new images", "Replace the running stack", "Wait for Tor to connect", "Confirm that DNS answers"];
+
+/// How far an action has come, from the steps it announced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The title of every step so far known; empty until one is announced.
+    pub titles: Vec<String>,
+    /// The current one, from 1.
+    pub at: usize,
+    /// The step that puts the earlier stack back, once it began.
+    pub rollback: Option<String>,
+}
+
+impl Progress {
+    pub fn enter(&mut self, s: Step) {
+        let (Some(n), Some(of)) = (s.number, s.total) else {
+            self.rollback = Some(s.title);
+            return;
+        };
+        let (n, of) = (n as usize, (of as usize).min(20));
+        if self.titles.len() != of {
+            self.titles = if of == INSTALL.len() { INSTALL.map(String::from).to_vec() } else { vec!["…".into(); of] };
+        }
+        if let Some(t) = self.titles.get_mut(n - 1) {
+            *t = s.title;
+            self.at = n;
+        }
+    }
+
+    /// The current step's place, how many there are, and its title.
+    pub fn current(&self) -> Option<(usize, usize, &str)> {
+        self.titles.get(self.at.checked_sub(1)?).map(|t| (self.at, self.titles.len(), t.as_str()))
+    }
+
+    /// "It stopped in step 3 of 4: Wait for Tor to connect."
+    pub fn stopped(&self) -> Option<String> {
+        self.current().map(|(n, of, t)| format!("It stopped in step {n} of {of}: {t}."))
+    }
+}

@@ -3,11 +3,32 @@
 # It appends its arguments to $NICE_DNS_FAKE_RECORD (when set), prints a few
 # lines on both streams and exits with $NICE_DNS_FAKE_EXIT (default 0); 126
 # also prints lib/root.sh's line for a dismissed polkit dialog. `status --tsv`
-# prints the installed fixture.
+# prints the installed fixture. With NICE_DNS_FAKE_STEPS=1 `reinstall` prints
+# install-steps.txt, NICE_DNS_FAKE_PACE seconds (default 0.4) for each step;
+# with NICE_DNS_FAKE_FAIL=<n> it stops in step n, rolls back and exits 5.
 here=$(cd "$(dirname "$0")" && pwd)
 [ -z "${NICE_DNS_FAKE_RECORD:-}" ] || printf '%s\n' "$*" >> "$NICE_DNS_FAKE_RECORD"
 if [ "${1:-}" = status ]; then
   cat "$here/../status-installed.tsv"
+  exit 0
+fi
+if [ "${1:-}" = reinstall ] && [ "${NICE_DNS_FAKE_STEPS:-}" = 1 ]; then
+  while IFS= read -r line; do
+    case $line in
+      *'Step rollback:'*) continue ;;
+    esac
+    printf '%s\n' "$line"
+    case $line in
+      *"Step ${NICE_DNS_FAKE_FAIL:-none}/"*)
+        sleep "${NICE_DNS_FAKE_PACE:-0.4}"
+        echo "fake nice-dns: step $NICE_DNS_FAKE_FAIL went wrong" >&2
+        echo '▸ Step rollback: Put the earlier stack back'
+        sleep "${NICE_DNS_FAKE_PACE:-0.4}"
+        exit 5
+        ;;
+      *'Step '*) sleep "${NICE_DNS_FAKE_PACE:-0.4}" ;;
+    esac
+  done < "$here/../install-steps.txt"
   exit 0
 fi
 code=${NICE_DNS_FAKE_EXIT:-0}

@@ -295,12 +295,11 @@ fn list(pen: &Pen, app: &App, height: usize) -> (Vec<Line<'static>>, usize) {
 fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let mut out = Vec::new();
-    let place = |r: &Run| r.steps.get(r.step.wrapping_sub(1)).map(|t| (r.step, r.steps.len(), t.clone()));
     let ok = r.end.as_ref().map(|(e, _)| words::succeeded(r.id, e));
     match &r.end {
         None => {
             out.push(Line::styled(format!("◐ {}", words::running_title(r.id)), bold));
-            let step = place(r).map(|(n, of, _)| format!("Step {n} of {of}. ")).unwrap_or_default();
+            let step = r.steps.current().map(|(n, of, _)| format!("Step {n} of {of}. ")).unwrap_or_default();
             out.extend(pen.para(&format!("{step}Running for {}.", words::elapsed_text(r.took(app.now)))));
         }
         Some((e, _)) => {
@@ -310,20 +309,20 @@ fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
                 out.push(pen.headline(Tint::Ok, &words::result_title(r.id, r.last(Stream::Stdout))));
             } else {
                 out.push(pen.headline(Tint::Down, &words::failed_title(r.id, e)));
-                if let Some((n, of, t)) = place(r) {
-                    out.extend(pen.para(&format!("It stopped in step {n} of {of}: {t}.")));
+                if let Some(t) = r.steps.stopped() {
+                    out.extend(pen.para(&t));
                 }
             }
             out.extend(pen.para(&format!("{}, after {took}.", words::outcome(r.id, e, &lines))));
         }
     }
     out.push(Line::raw(""));
-    for (i, t) in r.steps.iter().enumerate() {
-        let here = i + 1 == r.step && r.rollback.is_none();
-        let (sign, style) = match (i + 1).cmp(&r.step) {
+    for (i, t) in r.steps.titles.iter().enumerate() {
+        let here = i + 1 == r.steps.at && r.steps.rollback.is_none();
+        let (sign, style) = match (i + 1).cmp(&r.steps.at) {
             _ if ok == Some(true) => ("✓", pen.tint(Tint::Ok)),
             std::cmp::Ordering::Less => ("✓", pen.tint(Tint::Ok)),
-            std::cmp::Ordering::Equal if ok == Some(false) || r.rollback.is_some() => ("✕", pen.tint(Tint::Down)),
+            std::cmp::Ordering::Equal if ok == Some(false) || r.steps.rollback.is_some() => ("✕", pen.tint(Tint::Down)),
             std::cmp::Ordering::Equal => ("◐", Style::new()),
             std::cmp::Ordering::Greater => ("○", Style::new()),
         };
@@ -336,13 +335,13 @@ fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
             out.push(Line::raw("    DNS stops briefly during this step."));
         }
     }
-    if let Some(t) = &r.rollback {
+    if let Some(t) = &r.steps.rollback {
         out.push(Line::styled(
             format!("  {} {t}", if r.end.is_none() { "◐" } else { "·" }),
             if r.end.is_none() { bold } else { Style::new() },
         ));
     }
-    if !r.steps.is_empty() {
+    if !r.steps.titles.is_empty() {
         out.push(Line::raw(""));
     }
     if ok == Some(false) {
@@ -350,7 +349,7 @@ fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
         for l in [r.last(Stream::Stdout), r.last(Stream::Stderr)].into_iter().flatten() {
             out.extend(pen.para(l));
         }
-    } else if ok.is_none() && r.steps.is_empty() {
+    } else if ok.is_none() && r.steps.titles.is_empty() {
         for (_, l) in &r.lines[r.lines.len().saturating_sub(6)..] {
             out.extend(pen.para(l));
         }
@@ -360,7 +359,7 @@ fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
         out.push(Line::styled(format!("  {p}"), pen.key()));
         out.extend(pen.para("What you type goes to it and is not shown. Press enter to send it."));
     } else if ok.is_none() {
-        if !r.steps.is_empty() && r.id != "install" {
+        if !r.steps.titles.is_empty() && r.id != "install" {
             out.extend(pen.para("If a step fails, your current setup comes back."));
         }
         out.extend(pen.para("You can disconnect. It goes on to its end."));

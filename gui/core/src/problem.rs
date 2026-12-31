@@ -52,6 +52,15 @@ fn from_table(d: &CheckDef) -> Problem {
     card(d.headline, d.meaning, d.fix, d.node)
 }
 
+/// The level the headline says. A check that fails while the card says DNS
+/// works does not make it "down".
+pub fn shown_level(level: Level, problem: Option<&Problem>) -> Level {
+    match problem {
+        Some(p) if level == Level::Down && !p.down => Level::Attention,
+        _ => level,
+    }
+}
+
 /// The one problem to show first, or `None` when all is well, when nothing
 /// has been checked yet, when nothing is installed and while a change runs
 /// (the last results are from before it).
