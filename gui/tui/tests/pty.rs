@@ -340,3 +340,47 @@ fn run_action_goes_on_when_nobody_reads_its_output() {
     assert_eq!(c.wait().unwrap().code(), Some(0));
     assert_eq!(s.read("end"), "done\n");
 }
+
+/// Each way out gives the terminal back: the earlier screen, the cursor, and
+/// echo and line editing as they were.
+#[test]
+fn every_way_out_restores_the_terminal() {
+    for way in ["q", "ctrl-c", "SIGTERM", "SIGINT", "panic"] {
+        let s = Scratch::new(&format!("out-{way}"));
+        let env: &[(&str, &str)] = if way == "panic" { &[("NICE_DNS_TUI_PANIC", "1")] } else { &[] };
+        let (mut ui, mut m) = on_a_terminal(&s, &[], env);
+        let settings = |m: &File| {
+            // SAFETY: termios is plain data that tcgetattr fills before it is
+            // read; on Linux the other side answers for the terminal.
+            unsafe {
+                let mut t: libc::termios = std::mem::zeroed();
+                assert_eq!(libc::tcgetattr(m.as_raw_fd(), &mut t), 0);
+                t.c_lflag & (libc::ECHO | libc::ICANON | libc::ISIG)
+            }
+        };
+        let before = settings(&m);
+        assert_ne!(before & libc::ECHO, 0);
+        let mut all = drawn_until(&mut m, "protected").into_bytes();
+        if way != "panic" {
+            assert_eq!(settings(&m) & libc::ECHO, 0, "{way}: the screen is not up");
+        }
+        match way {
+            "q" => m.write_all(b"q").unwrap(),
+            "ctrl-c" => m.write_all(&[3]).unwrap(),
+            "SIGTERM" | "SIGINT" => {
+                let sig = if way == "SIGTERM" { libc::SIGTERM } else { libc::SIGINT };
+                // SAFETY: a plain kill of this test's own child, not yet waited for.
+                assert_eq!(unsafe { libc::kill(ui.id() as libc::pid_t, sig) }, 0);
+            }
+            _ => {}
+        }
+        until(&format!("end after {way}"), || ui.try_wait().unwrap().is_some());
+        // To the end: with nobody on the other side a read is an error.
+        let _ = m.read_to_end(&mut all);
+        let out = String::from_utf8_lossy(&all);
+        let last = |a: &str| out.rfind(a);
+        assert!(last("\x1b[?1049l") > last("\x1b[?1049h"), "{way}: the earlier screen is not back");
+        assert!(last("\x1b[?25h") > last("\x1b[?25l"), "{way}: the cursor is not back");
+        assert_eq!(settings(&m), before, "{way}: echo and line editing are not back");
+    }
+}

@@ -72,3 +72,4 @@ live	switch-autocheck	tests/live/switch-autocheck.sh	live
 integration	switch-autocheck-dryrun	tests/integration/switch-autocheck-dryrun.sh	local
 live	transport-live	tests/live/transport-live.sh	live
 integration	transport-live-dryrun	tests/integration/transport-live-dryrun.sh	local
+unit	tui-static	tests/unit/tui-static.sh	local

@@ -11,7 +11,7 @@ use nice_dns_core::model::{self, View};
 use nice_dns_core::runner::{self, Event, Exit, Stream};
 use nice_dns_core::{actions, words};
 use nice_dns_tui::app::{App, Effect, Page};
-use nice_dns_tui::pty::{self, IgnoreHangup, Pty};
+use nice_dns_tui::pty::{self, EndSignals, IgnoreHangup, Pty};
 use nice_dns_tui::ui;
 
 const USAGE: &str = "Usage: nice-dns-tui [--check | --screen <columns>x<rows> | --run-action <id> --exit | --version]";
@@ -60,7 +60,7 @@ fn check() -> u8 {
         }
         Page::Read(View::Installed(s)) => (0, format!("installed: {}", s.controller.verdict.as_deref().unwrap_or("no verdict yet"))),
     };
-    println!("{line}");
+    say(io::stdout(), &line);
     code
 }
 
@@ -84,7 +84,7 @@ fn screen(size: &str) -> Option<u8> {
     let mut a = app();
     show(&mut a, read());
     for l in ui::text(&a, c, r) {
-        println!("{l}");
+        say(io::stdout(), &l);
     }
     Some(0)
 }
@@ -116,8 +116,8 @@ fn start(id: &str) -> Result<Live, String> {
     Ok(Live { events, tty, _hangup: hangup })
 }
 
-/// A line on `to`. One that nobody reads any more must not stop the action, as
-/// the panic of `println!` would.
+/// A line on `to`. One that nobody reads any more is no reason to stop, as the
+/// panic of `println!` would.
 fn say(mut to: impl io::Write, line: &str) {
     let _ = writeln!(to, "{line}");
 }
@@ -129,7 +129,7 @@ fn run_action(id: &str) -> u8 {
     let live = match start(id) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("nice-dns-tui: {e}");
+            say(io::stderr(), &format!("nice-dns-tui: {e}"));
             return 2;
         }
     };
@@ -175,13 +175,13 @@ fn input() -> Receiver<Input> {
 
 /// The screen until it is left. `live` stays with the caller: the terminal may
 /// go away while an action still runs.
-fn run(terminal: &mut ratatui::DefaultTerminal, live: &mut Option<Live>) -> io::Result<()> {
+fn run(terminal: &mut ratatui::DefaultTerminal, live: &mut Option<Live>, signals: &EndSignals) -> io::Result<()> {
     let (ask, asked) = mpsc::channel();
     let (tx, pages) = mpsc::channel();
     reader(asked, tx);
     let keys = input();
     let mut a = app();
-    loop {
+    while !signals.came() {
         a.now = now();
         while let Ok(p) = pages.try_recv() {
             show(&mut a, p);
@@ -197,6 +197,9 @@ fn run(terminal: &mut ratatui::DefaultTerminal, live: &mut Option<Live>) -> io::
             }
         }
         terminal.draw(|f| ui::draw(f, &a))?;
+        // How a test makes it panic with the screen up; no release has it.
+        #[cfg(debug_assertions)]
+        assert!(a.status().is_none() || std::env::var_os("NICE_DNS_TUI_PANIC").is_none(), "asked to panic");
         let k = match keys.recv_timeout(Duration::from_millis(if live.is_some() { 100 } else { 250 })) {
             Ok(Input::Key(k)) => k,
             Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
@@ -222,21 +225,26 @@ fn run(terminal: &mut ratatui::DefaultTerminal, live: &mut Option<Live>) -> io::
             }
         }
     }
+    Ok(())
 }
 
 fn run_screen() -> io::Result<()> {
     let mut live = None;
+    let signals = EndSignals::watch();
     let r = ratatui::try_init().and_then(|mut t| {
-        let r = run(&mut t, &mut live);
+        let r = run(&mut t, &mut live, &signals);
         if pty::wait_key(Duration::ZERO).is_err() {
             pty::leave_terminal()?;
         }
         r
     });
     let restored = ratatui::try_restore();
+    // From here a second signal ends the program at once.
+    drop(signals);
     if let Some(l) = live {
-        // The terminal is gone, the action is not: hold its own terminal open
+        // The screen is gone, the action is not: hold its own terminal open
         // until it ends. Its output has no reader any more.
+        say(io::stderr(), "nice-dns-tui: the action goes on; this ends when it does.");
         while matches!(l.events.recv(), Ok(Event::Line(..))) {}
         return Ok(());
     }
@@ -247,12 +255,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let usage = || {
-        eprintln!("{USAGE}");
+        say(io::stderr(), USAGE);
         2
     };
     ExitCode::from(match args[..] {
         ["--version"] => {
-            println!("nice-dns-tui {}", env!("CARGO_PKG_VERSION"));
+            say(io::stdout(), concat!("nice-dns-tui ", env!("CARGO_PKG_VERSION")));
             0
         }
         ["--check"] => check(),
@@ -261,7 +269,7 @@ fn main() -> ExitCode {
         [] => match run_screen() {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("nice-dns-tui: {e}");
+                say(io::stderr(), &format!("nice-dns-tui: {e}"));
                 1
             }
         },

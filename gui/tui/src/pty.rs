@@ -195,6 +195,41 @@ pub fn leave_terminal() -> io::Result<()> {
     Ok(())
 }
 
+/// SIGTERM or SIGINT came.
+static END: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_end(_: libc::c_int) {
+    END.store(true, Ordering::SeqCst);
+}
+
+fn on_end(how: libc::sighandler_t) {
+    for s in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: `how` is SIG_DFL or `note_end`, which only stores a flag.
+        unsafe { libc::signal(s, how) };
+    }
+}
+
+/// While it lives, SIGTERM and SIGINT are noted for [`EndSignals::came`], so
+/// that the terminal can be given back first.
+pub struct EndSignals(());
+
+impl EndSignals {
+    pub fn watch() -> EndSignals {
+        on_end(note_end as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        EndSignals(())
+    }
+
+    pub fn came(&self) -> bool {
+        END.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for EndSignals {
+    fn drop(&mut self) {
+        on_end(libc::SIG_DFL);
+    }
+}
+
 /// One line of our stdin as the answer to a question, not shown when stdin is
 /// a terminal. `None` when nobody answers.
 pub fn read_answer() -> Option<String> {
