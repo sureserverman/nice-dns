@@ -25,6 +25,9 @@ impl Underway {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
+    /// It stops DNS on this computer, as against what needs attention while
+    /// DNS works. `level()` cannot tell: it reads each check by itself.
+    pub down: bool,
     pub title: String,
     /// What no longer works and what still does.
     pub meaning: String,
@@ -42,7 +45,7 @@ const REPAIR_MAX_S: u64 = 900;
 const LEGACY: &str = "route:cloudflare-legacy";
 
 fn card(title: impl Into<String>, meaning: &str, fix: Option<&'static str>, step: Option<NodeId>) -> Problem {
-    Problem { title: title.into(), meaning: meaning.into(), repair: None, fix, step }
+    Problem { down: false, title: title.into(), meaning: meaning.into(), repair: None, fix, step }
 }
 
 fn from_table(d: &CheckDef) -> Problem {
@@ -65,6 +68,7 @@ pub fn problem(s: &Status, now: u64) -> Option<Problem> {
         Some(p) => (p, true),
         None => (complaint(s)?, false),
     };
+    p.down = down;
     p.repair = underway(s, now, p.step.filter(|_| down));
     Some(p)
 }
