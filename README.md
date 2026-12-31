@@ -30,6 +30,7 @@ nice-dns restart
 nice-dns status [--tsv]
 nice-dns bridges on|off|status
 nice-dns update [--check] [--force]
+nice-dns ui
 nice-dns uninstall
 ```
 
@@ -43,25 +44,50 @@ nice-dns uninstall
 - **`nice-dns update`** asks GitHub whether your branch's commit differs from the installed one (usually: is newer). If it does, it installs it like `nice-dns reinstall`, with the recorded choices; `--check` only asks, and `--force` reinstalls even when nothing differs. If it cannot tell (offline, DNS down, or an install from a modified checkout), it installs nothing and says why. An install from a local commit GitHub does not have counts as different, so `update` would install the branch's commit over it. The health controller also runs `nice-dns update --check` by itself twice a day (around 00:00 and 12:00 on Linux, 04:47 and 16:47 on macOS). It only checks and never installs. Each check is one `git ls-remote` over HTTPS to github.com: the name resolves through the stack, but the connection itself does not go through Tor, so GitHub sees this machine's address. There is no setting to turn it off; `nice-dns-health stop` stops it with the other schedules.
 - **`nice-dns uninstall`** gives host DNS back first, while the stack still answers, then removes the stack and the command. If host DNS cannot be given back, nothing is stopped: the message says why and to run `nice-dns uninstall` again.
 
-## The window (Linux)
+## The window and the terminal UI (Linux)
 
 ![The nice-dns window on Linux: the Overview view](docs/images/gui-linux.png)
 
-On Linux the installer also puts `nice-dns-gui` on the machine, with a
-launcher in the applications menu. The window has three views. Overview says
-in one sentence whether DNS is protected, draws the lookup path (this
-computer, Pi-hole, Unbound, Tor, the resolver), lists any check that needs
-attention, and holds the bridges switch, the Pi-hole admin and the update
-row. Checks shows every check in three groups, the automatic-checks switch
-and the controller's recent repairs. Setup holds the Tor proxy and Pi-hole
-image selectors (picking the other value asks first, then runs `nice-dns
-switch`), the version, restart, reinstall and uninstall. Each control runs the
-`nice-dns` command; while it runs a bar at the bottom shows its progress, and
-its full output opens on demand or by itself when it fails. Root steps ask for your
-password through the system's dialog (polkit). The window is a release asset,
-checked against `release/assets.lock`; an install without network goes on
-without it and says so. It needs GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04,
-Linux Mint 22 or later); on an older system the install goes on without it.
+A machine with a desktop gets `nice-dns-gui`, with a launcher in the
+applications menu. Overview says in one sentence whether DNS is protected,
+draws the lookup path and holds the bridges switch, the Pi-hole admin and the
+update row. Checks shows every check and the recent repairs. Setup changes
+the Tor proxy and the Pi-hole image, and restarts, reinstalls or uninstalls.
+Root steps ask for your password through the system's dialog (polkit). It
+needs GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04, Linux Mint 22 or later).
+
+A machine without a desktop gets `nice-dns-tui` instead, which does the same
+in a terminal of 80x24 or more, over ssh too. Open either with `nice-dns ui`:
+
+```text
+nice-dns
+────────────────────────────────────────────────────────────────────────────────
+
+✓ DNS is protected
+  Every lookup leaves through Tor. Checked just now.
+
+  ● This computer ── ● Pi-hole ── ● Unbound ── ● Tor ── ● Cloudflare
+  Answered in 1.1 s on the Cloudflare Tor exit route. 3 backup routes are ready.
+
+Checks
+ › ✓ This computer                                        5 passing
+   ✓ Services                                             6 passing
+   ✓ Routes through Tor                                   4 passing
+
+Controls
+     Tor bridges                                          on
+     Check and repair automatically                       on
+     Pi-hole admin                                        localhost:8880/admin
+
+────────────────────────────────────────────────────────────────────────────────
+↑↓ move   enter open   r run checks   s settings   l log   ? keys   q quit
+```
+
+An action goes on to its end when the connection drops, and sudo asks for
+your password inside the UI. `--ui auto|window|terminal|none` on `install`,
+`reinstall` or `update` picks another UI; later installs keep the choice.
+Both UIs are release assets checked against `release/assets.lock`; an install
+that cannot fetch one goes on without it and says so.
 
 ## The menu bar (macOS)
 

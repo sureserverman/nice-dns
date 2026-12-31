@@ -382,6 +382,9 @@ t_local_cache_healthy_while_every_route_unhealthy_stays_separate() {
     assert_rc 1 "$OB_RC" "$plat: run fails while every upstream route is down: $OB_ERR"
     assert_match 'FAIL \[.*chain-resolves' "$(cat "$(ob_logdir)/health.log")" "$plat: chain-resolves fails despite the cached answer"
     assert_match 'OK   local-cache' "$(cat "$(ob_logdir)"/failure-*.log)" "$plat: the dump still shows the local answer as a separate result"
+    # Whoever ran it reads what was found; the last line is the summary.
+    assert_match '^FAIL route:cloudflare-onion: ' "$OB_OUT" "$plat: run prints each check"
+    assert_match '^A check found a fault: .*chain-resolves' "$(printf '%s\n' "$OB_OUT" | tail -n 1)" "$plat: and ends with what is wrong"
   done
 }
 
@@ -930,6 +933,11 @@ t_container_inspect_failure_is_indeterminate() {
       ob_observe
       ob_expect container:pi-hole indeterminate '^unknown: .*pi-hole.* restarts [?]$' "linux: unparseable inspect output"
       rm -f "$FAKE/state_pi-hole" "$FAKE/state_unbound.fail"
+      # A stopped container is gone (--rm), and its image has the same name.
+      printf 'pi-hole\ntor-haproxy\n' >"$FAKE/running"
+      ob_observe
+      ob_expect container:unbound indeterminate '^absent: there is no unbound container restarts [?]$' "linux: a container that is gone, in words"
+      printf 'pi-hole\nunbound\ntor-haproxy\n' >"$FAKE/running"
       : >"$FAKE/nrestarts.fail"
       ob_observe
       ob_expect container:pi-hole indeterminate '^unknown: the restart count of pi-hole is not readable .*Failed to connect to bus.* restarts [?]$' "linux: no restart count, with the manager's error"

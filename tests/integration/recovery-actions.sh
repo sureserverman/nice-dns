@@ -39,6 +39,7 @@ me="$(basename "$0")"
 l="$me"; for a in "$@"; do l="$l $a"; done; printf '%s\n' "$l" >>"$FAKE_LOG"
 if [ -f "$FAKE/hang" ]; then exec sleep "$(cat "$FAKE/hang")"; fi
 ctl="$FAKE/ctl"
+if [ "$me" = podman ] && [ "$1 ${2:-}" = "container inspect" ]; then shift; fi
 case "$1" in
   ps) cat "$FAKE/running" ;;
   ls)

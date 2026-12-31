@@ -2578,6 +2578,7 @@ case "$NICE_DNS_OP" in
     b="$HOME/.local/bin/nice-dns-tui"
     if [ -x "$b" ]; then
       printf 'tui_bin\tpresent\ntui_version\t%s\ntui_sha256\t%s\n' "$("$b" --version </dev/null 2>/dev/null || echo unknown)" "$(sha256sum "$b" </dev/null | cut -d' ' -f1)"
+      printf 'tui_written\t%s\n' "$(stat -c %Y "$b")"
       o=$("$b" --check </dev/null 2>&1); r=$?
       printf 'tui_check_exit\t%s\ntui_check\t%s\n' "$r" "$(printf '%s\n' "$o" | head -n 1 | tr '\t' ' ')"
     else

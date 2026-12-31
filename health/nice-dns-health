@@ -451,6 +451,12 @@ cmd_run() {
   fi
   local dump
   dump="$(write_failure_dump "$now")"
+  printf '%s' "$CHECK_DETAIL"
+  if [ ${#FAILED_CHECKS[@]} -gt 0 ]; then
+    echo "A check found a fault: ${FAILED_CHECKS[*]}."
+  else
+    echo "A check gave no clear answer: ${INDETERMINATE_CHECKS[*]}."
+  fi
   if [ ${#FAILED_CHECKS[@]} -eq 0 ]; then
     # Nothing is known to be broken, and nothing is known to work: keep any
     # outage window as it is and take no action.

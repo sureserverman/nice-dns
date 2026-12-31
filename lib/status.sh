@@ -116,6 +116,21 @@ _nd_st_bridges() {
   return "$rc"
 }
 
+# _nd_st_held <file> <now>: since when a running install, uninstall, restart or
+# bridges change holds the controller (nd_install_hold_controller's note,
+# `<pid> <epoch>`); nothing when none does. A note counts while its process
+# lives, and for an hour at most: later the number may be another process's.
+_nd_st_held() {
+  local pid at rest
+  _nd_st_reach "$1" f || return 0
+  read -r pid at rest <"$1" 2>/dev/null || return 0
+  case "$pid" in ''|0*|*[!0-9]*|???????????*) return 0 ;; esac
+  _nd_st_epoch "$at" && [ -z "$rest" ] || return 0
+  [ "$at" -le "$2" ] && [ $(($2 - at)) -le 3600 ] || return 0
+  kill -0 "$pid" 2>/dev/null || return 0
+  printf '%s\n' "$at"
+}
+
 # nd_status_rows <linux|macos>: prints the rows. Returns 0, 1 when nothing
 # is installed, 2 when a file it reads is there but cannot be read (2 wins).
 # ND_STATUS_NOW (epoch) and ND_STATUS_STALE_S (seconds, default 300) are for
@@ -204,6 +219,8 @@ nd_status_rows() {
     elif [ "$age" -gt "$stale_s" ]; then _nd_st_row controller stale "$age"
     else _nd_st_row controller stale no; fi
   fi
+  v="$(_nd_st_held "$ND_ST_INSTALL_DIR/held" "$now")"
+  [ -z "$v" ] || _nd_st_row controller held "$v"
   # On macOS `nice-dns-health stop` keeps the plist and leaves schedule-stopped
   # beside the receipt (ND_ST_SCHEDULE_STOPPED); on Linux it is empty.
   if [ -e "$ND_ST_SCHEDULE" ] && { [ -z "$ND_ST_SCHEDULE_STOPPED" ] || [ ! -e "$ND_ST_SCHEDULE_STOPPED" ]; }; then

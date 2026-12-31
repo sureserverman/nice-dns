@@ -663,7 +663,7 @@ impl Ui {
             let title = words::result_title(id, self.pane.last_stdout_line().as_deref());
             self.bar.finished(true, &title, &format!("Finished in {}. {said}", self.bar.took()));
         } else {
-            self.bar.finished(false, &words::failed_title(id), &said);
+            self.bar.finished(false, &words::failed_title(id, &end), &said);
         }
         self.set_busy(false);
         let done = self.headless.borrow_mut().take();

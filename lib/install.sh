@@ -1267,9 +1267,14 @@ EOF
 
 # nd_install_hold_controller: stops the controller's schedules for the
 # transaction, so its recovery never acts on a stack the install is replacing.
+# It leaves a note, `<pid> <epoch>`, in the install's state directory:
+# lib/status.sh prints it as `controller held` while that process lives.
 nd_install_hold_controller() {
-  local u p
+  local u p sd
   ND_INST_HELD=""
+  if sd="$(nd_install_state_dir)" && [ -d "$sd" ]; then
+    { printf '%s %s\n' "$$" "$(date +%s)" >"$sd/held"; } 2>/dev/null || true
+  fi
   if [ "$ND_INST_PLATFORM" = linux ]; then
     for u in nice-dns-health.timer nice-dns-health-bridges.timer nice-dns-health-update.timer; do
       if systemctl --user is-active --quiet "$u" 2>/dev/null; then
@@ -2938,7 +2943,7 @@ _nd_inst_uninstall_state() {
   # The generation records go with the marker (BL-061), and the state
   # directory once nothing else is left in it.
   if sd="$(nd_install_state_dir)"; then
-    rm -f "${sd:?}/current"
+    rm -f "${sd:?}/current" "${sd:?}/held"
     if [ -d "$sd/generations" ] && [ ! -L "$sd" ] && [ ! -L "$sd/generations" ]; then
       rm -rf "${sd:?}/generations"
     fi

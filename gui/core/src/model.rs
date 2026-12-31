@@ -106,6 +106,8 @@ pub struct Controller {
     pub last_pass: Option<Moment>,
     pub verdict: Option<String>,
     pub stale: Option<Stale>,
+    /// Since when a running install, restart or other change holds the checks.
+    pub held: Option<u64>,
     pub schedule: Option<String>,
 }
 
@@ -250,6 +252,7 @@ pub fn parse(input: &str) -> Result<Status, ParseError> {
                     "last_pass" => c.last_pass = Moment::parse(val),
                     "verdict" => c.verdict = text(val),
                     "stale" => c.stale = Stale::parse(val),
+                    "held" => c.held = val.parse().ok(),
                     "schedule" => c.schedule = text(val),
                     _ => {}
                 }

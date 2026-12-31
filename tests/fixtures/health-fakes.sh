@@ -63,6 +63,8 @@ table() {
     done <"$FAKE/stopped"
   fi
 }
+ctr=0
+if [ "$me" = podman ] && [ "$1 ${2:-}" = "container inspect" ]; then ctr=1; shift; fi
 case "$1" in
   ps)
     if [ "$me" = container ]; then echo "Error: Plugin 'container-ps' not found."; exit 0; fi
@@ -173,7 +175,10 @@ case "$1" in
       if [ -f "$FAKE/state_$n" ]; then cat "$FAKE/state_$n"; exit 0; fi
       if grep -qxF "$n" "$FAKE/running"; then echo 'running healthy 0 0'; exit 0; fi
       if grep -qxF "$n" "$FAKE/stopped" 2>/dev/null; then echo 'exited none 0 0'; exit 0; fi
-      echo "Error: no such object: \"$n\"" >&2; exit 125 ;;
+      # Gone: a bare inspect finds the image of that name, which has no state
+      # (podman 5.8.1, userver 2026-12-31); `container inspect` does not.
+      if [ "$ctr" = 1 ]; then echo "Error: no such container \"$n\"" >&2; exit 125; fi
+      echo "Error: template: inspect:1:19: executing \"inspect\" at <.State.Status>: can't evaluate field State in type interface {}" >&2; exit 125 ;;
     esac
     printf 'id-1 %s running\n' "$(cat "$FAKE/started" 2>/dev/null || echo 2026-09-23T22:16:33Z)" ;;
   run)

@@ -309,7 +309,7 @@ fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
             if ok == Some(true) {
                 out.push(pen.headline(Tint::Ok, &words::result_title(r.id, r.last(Stream::Stdout))));
             } else {
-                out.push(pen.headline(Tint::Down, &words::failed_title(r.id)));
+                out.push(pen.headline(Tint::Down, &words::failed_title(r.id, e)));
                 if let Some((n, of, t)) = place(r) {
                     out.extend(pen.para(&format!("It stopped in step {n} of {of}: {t}.")));
                 }
