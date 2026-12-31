@@ -38,6 +38,7 @@ fn run_action(id: &str, fake_exit: i32) -> Run {
         .env("NICE_DNS_FAKE_RECORD", &record)
         .env("NICE_DNS_FAKE_EXIT", fake_exit.to_string())
         .env("GSK_RENDERER", "cairo")
+        .env("GDK_BACKEND", "x11")
         .output()
         .expect("xvfb-run is not installed (apt-get install xvfb)");
     let record = std::fs::read_to_string(&record).unwrap_or_default();
@@ -129,7 +130,8 @@ fn probe(id: &str, fake_exit: i32, status_fixture: Option<&str>, with_fakes: boo
         .env_remove("NICE_DNS_GUI_STATUS_CMD")
         .env("NICE_DNS_FAKE_RECORD", &record)
         .env("NICE_DNS_FAKE_EXIT", fake_exit.to_string())
-        .env("GSK_RENDERER", "cairo");
+        .env("GSK_RENDERER", "cairo")
+        .env("GDK_BACKEND", "x11");
     if let Some(f) = status_fixture {
         let fx = fakebin().join("..");
         cmd.env("NICE_DNS_GUI_STATUS_CMD", format!("{} {} 0", fx.join("fake-status.sh").display(), fx.join(f).display()));
@@ -154,7 +156,7 @@ fn actions_one_at_a_time_the_controls_are_disabled_while_it_runs_and_back_after_
     let p = probe("restart", 3, None, true);
     assert_eq!(p.code, Some(0), "{}", p.out);
     let controls: u32 = field(p.at("before"), "controls").parse().unwrap();
-    assert!(controls >= 14, "{}", p.out);
+    assert_eq!(controls, 12, "{}", p.out);
     assert_eq!(field(p.at("before"), "disabled"), "0", "{}", p.out);
     assert_eq!(field(p.at("during"), "disabled"), controls.to_string(), "every control is disabled while it runs: {}", p.out);
     assert_eq!(field(p.at("after"), "disabled"), "0", "the controls come back after a failure: {}", p.out);

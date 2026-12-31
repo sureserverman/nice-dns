@@ -261,14 +261,9 @@ impl App {
         problem::problem(self.status()?, self.now)
     }
 
-    /// The level the headline says. A check that fails while the card says DNS
-    /// works does not make it "down".
+    /// The level the headline says.
     pub fn level(&self) -> Option<Level> {
-        let level = level::level(self.status()?);
-        Some(match self.problem() {
-            Some(p) if level == Level::Down && !p.down => Level::Attention,
-            _ => level,
-        })
+        Some(problem::shown_level(level::level(self.status()?), self.problem().as_ref()))
     }
 
     pub fn items(&self) -> Vec<Item> {
