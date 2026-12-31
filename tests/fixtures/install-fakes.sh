@@ -232,7 +232,11 @@ case "$me" in
     esac
     case "$1" in
       ps) cat "$FAKE/podman_ps" 2>/dev/null ;;
-      --version) echo "podman version 5.8.1" ;;
+      --version)
+        # $FAKE/podman_version: the version before the PPA's is installed.
+        if [ -s "$FAKE/podman_version" ] && ! grep -q '^sudo apt-get install .* podman crun' "$FAKE_LOG"; then
+          echo "podman version $(cat "$FAKE/podman_version")"
+        else echo "podman version 5.8.1"; fi ;;
       info) echo "1.14.0" ;;
       build) shift; do_build "$@" ;;
       pull) pull_trouble "$2" podman || exit 125; img_has "$2" || img_add "$2" "$(new_id)" ;;

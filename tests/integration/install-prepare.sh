@@ -168,6 +168,21 @@ t_old_package_lists_are_refreshed_once() {
   assert_match 'Refreshing the package lists' "$IP_OUT" "and says so"
 }
 
+# What rootless Podman needs and a server without a desktop lacks. apt also
+# refuses the PPA's podman unless its new dependencies are named, since the
+# step before removed the old ones by force (live 2026-12-31).
+t_a_server_gets_what_rootless_podman_needs() {
+  local l p
+  ip_env install-deb
+  printf '4.9.3\n' >"$FAKE/podman_version"
+  ip_run "$IP_TREE/install-deb.sh"
+  l="$(grep -E '^sudo apt-get install .* git podman ' "$FAKE_LOG" | head -n 1) "
+  for p in uidmap passt; do assert_match " $p " "$l" "the base packages name $p"; done
+  l="$(grep -E '^sudo apt-get install .* podman crun' "$FAKE_LOG" | head -n 1) "
+  assert_ne " " "$l" "an old podman is upgraded: $IP_OUT"
+  for p in containers-common uidmap passt; do assert_match " $p " "$l" "the upgrade names $p"; done
+}
+
 t_prepare_manifest_is_owned_and_complete() {
   local ep
   ip_select

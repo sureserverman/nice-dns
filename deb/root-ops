@@ -221,12 +221,14 @@ v_host_packages() {
   # --no-install-recommends, so name them explicitly. Without netavark, `podman
   # network create dnsnet` fails with "netavark: not found". bind9-dnsutils
   # is the host's dig: the install's readiness wait and the controller's
-  # observations query the stack with it.
+  # observations query the stack with it. uidmap and passt are what rootless
+  # Podman maps ids and reaches the network with: also Recommends, and a server
+  # without a desktop has neither.
   #
   # The lists are refreshed only when they do not do: a new Ubuntu Server's
   # lack `universe`, where podman is, and old ones name files the archive has
   # dropped.
-  local pkgs='git podman netavark aardvark-dns catatonit bind9-dnsutils'
+  local pkgs='git podman uidmap passt netavark aardvark-dns catatonit bind9-dnsutils'
   # shellcheck disable=SC2086  # one word per package
   if ! _r apt-get install -yq --no-install-recommends $pkgs; then
     echo "▸ Refreshing the package lists, then trying again"
@@ -258,7 +260,9 @@ v_podman_upgrade() {
   _r dpkg-divert --add --rename --package podman \
     --divert /usr/share/man/man1/podman-compose.1.gz.dpkg-divert \
     /usr/share/man/man1/podman-compose.1.gz 2>/dev/null || true
-  _r apt-get install -yq --no-install-recommends podman crun
+  # The PPA podman's own new dependencies by name: with the two packages above
+  # removed by force, apt installs nothing that leaves one unmet.
+  _r apt-get install -yq --no-install-recommends podman crun containers-common uidmap passt
 }
 
 # crun-upgrade: crun from the PPA, when the installer found it older than
