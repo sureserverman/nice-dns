@@ -358,8 +358,8 @@ fn every_way_out_restores_the_terminal() {
                 t.c_lflag & (libc::ECHO | libc::ICANON | libc::ISIG)
             }
         };
-        let before = settings(&m);
-        assert_ne!(before & libc::ECHO, 0);
+        // As a new terminal has them; the program may have changed them by now.
+        let before = libc::ECHO | libc::ICANON | libc::ISIG;
         let mut all = drawn_until(&mut m, "protected").into_bytes();
         if way != "panic" {
             assert_eq!(settings(&m) & libc::ECHO, 0, "{way}: the screen is not up");
