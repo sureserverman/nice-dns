@@ -991,18 +991,18 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   generation, its rollback and the 5 newest other generation records;
   older generation directories go, and a symlink or a name that is not a
   generation id is left alone (lib/install.sh:923-962, called at
-  lib/install.sh:712). Before any pull,
-  the deployment being replaced is kept: its `:latest` images under
+  lib/install.sh:712). Before any pull
+  of the stack's images, the deployment being replaced is kept: its `:latest` images under
   `pre-<generation>` tags and a copy of its owned files
   (lib/install.sh:1142-1210).
-- On macOS the preparation ends by asking the runtime which images it needs
-  for itself (`container system property list`: the init image and the
-  builder's) and pulls the ones `image inspect` does not find
-  (`nd_install_macos_runtime_images`, lib/install.sh:3204-3225, called at
+- On macOS the host prerequisites, before those pulls, end by asking the
+  runtime which images it needs for itself (`container system property list`:
+  the init image and the builder's) and pulls the ones `image inspect` does not
+  find (`nd_install_macos_runtime_images`, lib/install.sh:3204-3225, called at
   lib/install.sh:3160). For a pending `container` upgrade it first asks the
-  program inside the fetched package (lib/install.sh:3180-3186): without
-  its names or its images the runtime stays at its version. A runtime that
-  names no images gets a warning and the install goes on (BL-071).
+  program inside the fetched package (lib/install.sh:3180-3186): without its
+  names or its images the runtime stays at its version. A runtime that names no
+  images gets a warning and the install goes on (BL-071).
 - The interruption keeps the host pinned: the stack stops, but host DNS is
   not touched, so it fails closed until the new stack answers (on a Linux
   host whose Mullvad the preparation switched to its default DNS, Mullvad's
