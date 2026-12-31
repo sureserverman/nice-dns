@@ -6,7 +6,7 @@ Behavior contracts for the nice-dns stack. Sub-plan 01, Task 1.1 of the
 - Contract sources: the approved design and architecture (ARCH-01 to ARCH-09)
   in the vault at `Portfolio/containers/nice-dns/plans/2026-09-19-stability-latency-security-*.md`.
 - Baseline source: this repository at commit
-  `96451e63ba429d82114c2e1b1a41c45d71e9822c`. Citations are `path:line` at that commit.
+  `57d605331c5e1ccb556d1e66b188fed9a34b6a5b`. Citations are `path:line` at that commit.
   The eight-cell baseline receipt measured b85bc9b. The document was first
   written against 337fb15; sub-plan 01 then landed product fixes (c8ecd70,
   fcc3f6c, fc5e6ec, b85bc9b), and the citations were re-derived. Sub-plan 02
@@ -123,7 +123,7 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   (pihole/etc/pihole.toml:12-14). The Linux quadlet sets
   `DNS1=127.0.0.1#5335` (deb/quadlet/pi-hole.container:39).
 - On macOS the installer and LaunchAgent override the upstream to
-  `172.31.240.251#5335` (lib/install.sh:3510-3511, mac/start-container.sh:547-548).
+  `172.31.240.251#5335` (lib/install.sh:3703-3704, mac/start-container.sh:547-548).
 - Pi-hole query logging is off in the shipped config
   (pihole/etc/pihole.toml:197). dnsmasq `log-queries` is commented out
   (pihole/etc/dnsmasq.conf:48). baseline: unverified at runtime for both
@@ -164,12 +164,12 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   file and renames it, after the route directory is checked and seeded, so
   the directory never holds a unit with an unfilled placeholder) and both
   macOS launch paths
-  (lib/install.sh:3523, mac/start-container.sh:559), the same directory
+  (lib/install.sh:3716, mac/start-container.sh:559), the same directory
   the controller manages (lib/platform/linux.sh:25,
   lib/platform/macos.sh:22). The installers seed it before Unbound first
   starts with an identity route, cloudflare-exit at generation 1, never the
-  compat route (lib/recovery.sh:506-535, lib/install.sh:2662,
-  lib/install.sh:3320); an include already there is the controller's and
+  compat route (lib/recovery.sh:506-535, lib/install.sh:2855,
+  lib/install.sh:3513); an include already there is the controller's and
   is kept [PRIV-ROUTE-IDENTITY]. Since Sub-plan 5 Task 1.4 every launch
   path that starts Unbound first runs the controller's launcher
   `<controller root>/route-start`: the quadlet's ExecStartPre
@@ -178,7 +178,7 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   deb/persistent-podman.sh:129 drop the line with a warning when the path
   cannot go into a unit), the macOS agent before it creates
   Unbound (mac/start-container.sh:524, called at mac/start-container.sh:555)
-  and the macOS installer's first run (lib/install.sh:3517). The launcher is
+  and the macOS installer's first run (lib/install.sh:3710). The launcher is
   written at install before any schedule (health/nice-dns-health:921,
   health/nice-dns-health:1285) and runs `route-start`, which acts only for an
   active install (health/nice-dns-health:1260-1262). Under the controller's
@@ -232,8 +232,8 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   through Pi-hole. The run writes the transport receipt
   (`bash tests/run.sh receipt transport`) [EVD-FAILURES-COUNTED].
 - The macOS installers edit the build copies: unbound.conf binds 0.0.0.0 and
-  allows 172.31.240.248/29 (lib/install.sh:3088-3091), and the route include
-  forwards to `172.31.240.252@853` (lib/install.sh:3094-3095).
+  allows 172.31.240.248/29 (lib/install.sh:3281-3284), and the route include
+  forwards to `172.31.240.252@853` (lib/install.sh:3287-3288).
 - Provider identity is bound per route. Each proxy listener names one
   provider and one TLS name (routes/providers.tsv:14-17, DEC-001), and the
   default route authenticates `tor.cloudflare-dns.com`
@@ -268,7 +268,7 @@ Sources: ARCH-04, ARCH-06, design "Data flow".
   [SEC-DNSSEC-SIGNED] [SEC-DNSSEC-UNSIGNED] [SEC-DNSSEC-BOGUS].
   Since Sub-plan 4 Task 2.2 /var/lib/unbound is the volume
   nice-dns-unbound-anchor on both platforms (deb/quadlet/unbound.container:21,
-  lib/install.sh:3522, mac/start-container.sh:558), so a new container keeps
+  lib/install.sh:3715, mac/start-container.sh:558), so a new container keeps
   the anchor's RFC 5011 state; until then each one re-seeded from the image.
 - Resolver management is a Unix socket, `/run/unbound/control.sock`, with
   `control-use-cert: no` and no TCP listener or key files
@@ -709,7 +709,7 @@ Sources: ARCH-02, ARCH-03, ARCH-07, design "Health and recovery".
   Until Sub-plan 4 Task 1.2 the macOS installers waited on the same
   Pi-hole-only check before pinning DNS; the installers' readiness wait now
   also requires Unbound to resolve over its authenticated route
-  (lib/install.sh:1234-1249).
+  (lib/install.sh:1316-1331).
 - A wedged datapath is detected by a probe between containers
   (mac/start-container.sh:326-335). The fix is a runtime restart
   (mac/start-container.sh:729-737).
@@ -831,12 +831,21 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
    leaves the earlier copies. If the command's directory is off `PATH`, the last
    line of the output says how to add it; no shell profile is edited. An
    uninstall that gave host DNS back removes both last. One that did not keeps
-   them for the retry. On Linux the same install also publishes the GUI
-   (`nice-dns-gui`, its launcher and its icon) from the release asset
+   them for the retry. On Linux the same install also publishes one UI: the
+   window on a machine with a desktop session file, the terminal UI
+   (`nice-dns-tui`) on one without, or what the owner chose with `--ui
+   auto|window|terminal|none`, which the record keeps for every later
+   install. The window (`nice-dns-gui`, its launcher and its icon) comes from
+   the release asset
    `release/assets.lock` pins, fetched and checked in preparation. A GUI with
    no asset row, a failed download, a wrong sha256 or a program that does not
    start is left out with one note, and the install goes on: the GUI is a
-   client of the command, not part of the DNS path (DEC-026). On macOS the
+   client of the command, not part of the DNS path (DEC-026). The terminal UI
+   comes from its own asset under the same rules. Once the chosen UI is in
+   place the other one is removed and, unless it is the window, the helper
+   last (DEC-036); a chosen UI that is not in place leaves the earlier one.
+   An install whose UI is not the window takes its root steps through sudo
+   (DEC-025). On macOS the
    same install lands the menu-bar app, `~/Applications/nice-dns.app`, from
    its release asset the same way, as the user and without its quarantine.
    The uninstall removes the GUI first, then the command.
@@ -854,14 +863,14 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
    the kept source, the recorded branch and the other choice, so the version
    does not change and nothing is cloned. The choice already installed changes
    nothing and says so; a failed install keeps the running stack and exits 3
-   (nice-dns:278-318). The kept source has no git, so keeping it writes
+   (nice-dns:301-341). The kept source has no git, so keeping it writes
    `.source-commit` (the commit, its clean state, a sha256 over the kept
-   files; lib/install.sh:770), and an install from that directory, and only
+   files; lib/install.sh:845), and an install from that directory, and only
    from it, records that commit, dirty once the files no longer hash as
-   recorded (lib/install.sh:317, 680-696). The hardened Pi-hole's base is
+   recorded (lib/install.sh:385, 680-696). The hardened Pi-hole's base is
    built from this tree's `pihole-hardened/base/`, on the Alpine the lock
    pins as `hardened-os`; no other checkout is looked for
-   (lib/install.sh:1589-1610).
+   (lib/install.sh:1671-1692).
 9. `nice-dns restart` holds the controller's schedules, waits for its state lock
    so a pass already running cannot overlap, restarts the stack, waits for the
    restart to be done (on macOS the agent has taken the request and finished, so
@@ -915,7 +924,7 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   (tests/integration/dns-transaction.sh) [PRIV-NO-HOST-PUBLIC].
 - Before any work, an install refuses (exit 3) when another owner changed
   host DNS after nice-dns pinned it
-  (lib/install.sh:941-986): Linux compares
+  (lib/install.sh:1023-1068): Linux compares
   /etc/resolv.conf against the pin (deb/custom-dns-deb:393-402);
   macOS compares every service the record knows
   (mac/start-container-root.sh:223-242). A service added after
@@ -951,7 +960,7 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   rolls back gives back what its own profile step changed, and the record
   as it was before it; a profile the previous deployment had disabled stays
   so. Every profile step starts with no undo list, and a successful install
-  drops its own, so a later rollback never undoes an earlier install (lib/install.sh:1374-1379, deb/custom-dns-deb:278-318, lib/install.sh:2672-2675). On a netplan host NetworkManager keeps the change in
+  drops its own, so a later rollback never undoes an earlier install (lib/install.sh:1456-1461, deb/custom-dns-deb:278-318, lib/install.sh:2865-2868). On a netplan host NetworkManager keeps the change in
   /etc/netplan/90-NM-<uuid>.yaml: the method comes back, the file is
   rewritten by NetworkManager, not restored byte for byte.
   On a `legacy` host the Linux record also lists the NetworkManager
@@ -963,45 +972,45 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   anything interrupts the stack or touches host DNS (one exception: a Linux
   install on a Mullvad host whose loopback-only custom DNS answers nothing
   switches Mullvad to its default DNS first, BL-048)
-  (install-deb.sh:72-89,
+  (install-deb.sh:74-91,
   install-mac.sh:141-157). Since the 2026-11-18 backlog sweep a release
   asset's download is tried again after a failed name lookup or connect
   (curl exit 6 or 7), 3 tries 20 s apart, and the note of a last failure
-  carries curl's own error line and the try's time (lib/install.sh:1794-1830,
-  called at lib/install.sh:1860 and lib/install.sh:2071). Every image pull
+  carries curl's own error line and the try's time (lib/install.sh:1883-1919,
+  called at lib/install.sh:1949 and lib/install.sh:2160). Every image pull
   goes through `_nd_inst_retry_lookup`, which runs it again only when it
   printed a failed name lookup, 3 tries 20 s apart (lib/install.sh:81-105;
-  the pulls at lib/install.sh:2324, 2292, 2312, 2325, 3013, 3033), and both
-  installers clone the same way (install-deb.sh:35-46, install-mac.sh:104-115).
+  the pulls at lib/install.sh:2517, 2292, 2312, 2325, 3013, 3033), and both
+  installers clone the same way (install-deb.sh:37-48, install-mac.sh:104-115).
   `nice-dns` names a branch that does not exist as that, not as DNS being
-  down (nice-dns:185-187). A successful install keeps the running
+  down (nice-dns:208-210). A successful install keeps the running
   generation, its rollback and the 5 newest other generation records;
   older generation directories go, and a symlink or a name that is not a
-  generation id is left alone (lib/install.sh:841-880, called at
-  lib/install.sh:637). Before any pull,
+  generation id is left alone (lib/install.sh:923-962, called at
+  lib/install.sh:712). Before any pull,
   the deployment being replaced is kept: its `:latest` images under
   `pre-<generation>` tags and a copy of its owned files
-  (lib/install.sh:1060-1128).
+  (lib/install.sh:1142-1210).
 - The interruption keeps the host pinned: the stack stops, but host DNS is
   not touched, so it fails closed until the new stack answers (on a Linux
   host whose Mullvad the preparation switched to its default DNS, Mullvad's
   resolver holds until the pin instead; step 6)
-  (lib/install.sh:2373-2401). The controller's
-  schedules are held for the transaction (lib/install.sh:1188-1215).
+  (lib/install.sh:2566-2594). The controller's
+  schedules are held for the transaction (lib/install.sh:1270-1297).
   macOS builds run in the interruption window (`container build` wedges a
   running dnsnet), without `--pull`; their bases are pulled in preparation
-  (lib/install.sh:65, lib/install.sh:3121-3129).
+  (lib/install.sh:65, lib/install.sh:3314-3322).
   The builds and the volume hand-over run containers on the default
   network, after which Apple's runtime brings dnsnet containers up with
   their interfaces down, so the runtime is restarted before dnsnet and the
-  stack start (lib/install.sh:3458-3473). After its builds an install
+  stack start (lib/install.sh:3651-3666). After its builds an install
   deletes the builder, once, so its container and disk go too; a delete that
-  fails is said and never fails the install (lib/install.sh:3432,
-  lib/install.sh:3441-3448) (BL-024). A macOS rollback stops the builder,
+  fails is said and never fails the install (lib/install.sh:3625,
+  lib/install.sh:3634-3641) (BL-024). A macOS rollback stops the builder,
   deletes it when the builds never got that far, and restarts the runtime
   the same way before a previous stack comes back, and starts the runtime
-  again if that restart failed (lib/install.sh:3291-3297, lib/install.sh:3460,
-  lib/install.sh:1358, lib/install.sh:1359-1368).
+  again if that restart failed (lib/install.sh:3484-3490, lib/install.sh:3653,
+  lib/install.sh:1440, lib/install.sh:1441-1450).
 - Outside the Mac's login session (an install over ssh: `launchctl
   managername` is not Aqua) `container system status` does not see the
   runtime the start-container agent runs in gui/<uid>, `system start` would
@@ -1010,23 +1019,23 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   _nd_inst_mac_runtime, which runs the CLI directly in a login session and
   otherwise through root-ops' installer-only `runtime` verb: launchctl
   asuser into gui/<uid>, the CLI as the user, never as root
-  (lib/install.sh:3011-3020, mac/root-ops:150, mac/root-ops:343-352)
+  (lib/install.sh:3204-3213, mac/root-ops:150, mac/root-ops:343-352)
   (BL-052, DEC-024). Every installer stop (the fresh datapath, and before
   a deferred `container` upgrade) is read back: the status is read until
   it reports stopped, at most 10 reads 2 s apart, and a runtime still
   running fails the step ("the container runtime did not stop, so the
   stack would start on the old datapath"), so the install rolls back, and
-  brew never replaces a running runtime's binaries (lib/install.sh:3027-3038,
-  lib/install.sh:3048, lib/install.sh:3461) (BL-068). An ssh uninstall
+  brew never replaces a running runtime's binaries (lib/install.sh:3220-3231,
+  lib/install.sh:3241, lib/install.sh:3654) (BL-068). An ssh uninstall
   whose root steps go through sudo (no nice-dns-helper usable for the tree
-  at its version, lib/root.sh:287-301) refuses before any change when sudo
+  at its version, lib/root.sh:291-305) refuses before any change when sudo
   cannot authenticate, and says to run it over `ssh -t` or from Terminal
   (install-mac.sh:126, install-mac-hardened.sh:141,
-  lib/install.sh:2990-2998) (BL-068). Before the install starts, an ssh install refuses when
+  lib/install.sh:3183-3191) (BL-068). Before the install starts, an ssh install refuses when
   the user has no login session, or when sudo cannot authenticate, since
   that verb always runs through sudo; the ticket is then refreshed while the
   install runs (install-mac.sh:140, install-mac-hardened.sh:155,
-  lib/install.sh:2972-2982, lib/install.sh:962-980). Both entrypoints append
+  lib/install.sh:3165-3175, lib/install.sh:1044-1062). Both entrypoints append
   Homebrew's directories to a PATH that lacks them, as an ssh shell's does
   (install-mac.sh:26-32, install-mac-hardened.sh:44-50). An agent that finds
   the runtime answering but registered in another domain says so and where
@@ -1034,12 +1043,12 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
 - Limits over ssh (BL-068), not covered by the steps above: the first-run
   kernel prompt that `container system start` asks is answered through
   `launchctl asuser` and was never run live on a Mac without the kernel
-  (lib/install.sh:3011-3020); a `container` CLI outside
+  (lib/install.sh:3204-3213); a `container` CLI outside
   /opt/homebrew/bin/container and /usr/local/bin/container fails the
   `runtime` verb after the host prerequisites ran (mac/root-ops:345-350);
   `sudo -n true` passes for a sudoers rule scoped to some commands, so the
-  check up front can pass where a root step then asks (lib/install.sh:2978,
-  lib/install.sh:2994); `container system status` run over plain ssh says
+  check up front can pass where a root step then asks (lib/install.sh:3171,
+  lib/install.sh:3187); `container system status` run over plain ssh says
   "not running" while the gui runtime runs (live mac 2026-11-20), so only
   root-ops' `runtime status` reads it from there; and the agent's own
   runtime restart does not read its stop back
@@ -1047,32 +1056,32 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   reaches the runtime, and then waits on `system status`.
 - The resolver is pinned only after the new stack answers an ordinary query
   at the pinned address and Unbound resolves over its authenticated route
-  (lib/install.sh:1234-1249,
-  lib/install.sh:1255-1265), and after the installed
-  controller passes its self-check (lib/install.sh:1283-1289).
-  Linux: lib/install.sh:2654-2677. macOS:
-  lib/install.sh:3311-3338; `mac/persist.sh` loads the
+  (lib/install.sh:1316-1331,
+  lib/install.sh:1337-1347), and after the installed
+  controller passes its self-check (lib/install.sh:1365-1371).
+  Linux: lib/install.sh:2847-2870. macOS:
+  lib/install.sh:3504-3531; `mac/persist.sh` loads the
   start-container agent, whose first run pins every service, only after the
   controller installed and its installed copy passed its self-check
   (mac/persist.sh:45-68). The pin is
-  then verified (lib/install.sh:1295-1303).
+  then verified (lib/install.sh:1377-1385).
 - The step lines are printed by _nd_inst_step (lib/install.sh:285-293):
-  `prepare` when a generation is begun (lib/install.sh:305), `replace` when
-  the interruption begins (lib/install.sh:1307), `connect` before the wait
-  for the new stack and `confirm` after it (Linux lib/install.sh:2666-2668,
-  macOS lib/install.sh:3323-3325), `rollback` before the rollback's first
-  action (lib/install.sh:1332). A write to a stdout or stderr that nobody reads
+  `prepare` when a generation is begun (lib/install.sh:373), `replace` when
+  the interruption begins (lib/install.sh:1389), `connect` before the wait
+  for the new stack and `confirm` after it (Linux lib/install.sh:2859-2861,
+  macOS lib/install.sh:3516-3518), `rollback` before the rollback's first
+  action (lib/install.sh:1414). A write to a stdout or stderr that nobody reads
   any more counts as a failure too (exit 141) and rolls back
-  (lib/install.sh:1314); the rollback then goes on without that output
-  (lib/install.sh:1329-1333).
+  (lib/install.sh:1396); the rollback then goes on without that output
+  (lib/install.sh:1411-1415).
 - Unbound runs only on a volume its own user holds, and that user's uid is the
   image's (hardened-unbound v1.4.5 moved it from 100 to 101 on amd64). So
   the install hands the kept volume, with what it holds, to the user of the
-  image it starts (Linux lib/install.sh:489-493, macOS
-  lib/install.sh:518-524), and a rollback hands it back to the earlier
-  image's (lib/install.sh:498-505, called at lib/install.sh:1352).
+  image it starts (Linux lib/install.sh:563-567, macOS
+  lib/install.sh:592-598), and a rollback hands it back to the earlier
+  image's (lib/install.sh:572-579, called at lib/install.sh:1434).
 - Any failure after the interruption began, including Ctrl-C, rolls back
-  (lib/install.sh:1324-1344, lib/install.sh:1346-1422):
+  (lib/install.sh:1406-1426, lib/install.sh:1428-1504):
   the new stack goes, the saved files and image tags come back, the
   previous stack and the controller restart, and a first install gives back
   the recorded DNS state (or drops an unused record). A second interrupt
@@ -1083,19 +1092,19 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   (manifest status `rolled-back-dns-not-restored`).
 - Since the 2026-11-18 backlog sweep (BL-043 item 6) uninstall gives host
   DNS back first, while the stack still answers, with the controller's
-  schedules held and its state lock taken (lib/install.sh:2777, called at
-  lib/install.sh:2695 and lib/install.sh:3350): on Linux the recorded DNS
+  schedules held and its state lock taken (lib/install.sh:2970, called at
+  lib/install.sh:2888 and lib/install.sh:3543): on Linux the recorded DNS
   state, then, once that is back, Mullvad's setting; on macOS every
-  service's servers (lib/install.sh:2696-2697, lib/install.sh:3351). A
+  service's servers (lib/install.sh:2889-2890, lib/install.sh:3544). A
   restore that does not complete stops nothing: the stack keeps running and
   answering, the message says host DNS was not given back in full and to
   run `nice-dns uninstall` again, and the uninstall fails
-  (lib/install.sh:2698-2701, lib/install.sh:3352-3354,
-  lib/install.sh:2764-2767).
+  (lib/install.sh:2891-2894, lib/install.sh:3545-3547,
+  lib/install.sh:2957-2960).
 - Only then does uninstall remove the stack, images, bridge service,
   controller and, on macOS, a debug monitor set up by hand
-  (lib/install.sh:2684-2759,
-  lib/install.sh:3343-3370;
+  (lib/install.sh:2877-2952,
+  lib/install.sh:3536-3563;
   deb/custom-dns-deb:459-563, mac/start-container-root.sh:244-277).
   The Linux helper puts resolv.conf back first and whole (a new file or
   link renamed over it) while `dns=none` still holds NetworkManager off it;
@@ -1139,12 +1148,12 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   recorded state is back, not that it is private.
 - Around the transaction: the sudo credential is kept fresh without
   prompting until the install ends, so a late rollback can still use sudo
-  (lib/install.sh:962-980). NetworkManager's `dns=dnsmasq` is overridden by
+  (lib/install.sh:1044-1062). NetworkManager's `dns=dnsmasq` is overridden by
   the owned `90-nice-dns.conf` drop-in, never by editing NetworkManager.conf
-  (lib/install.sh:2838-2855). On a host where the user had no
+  (lib/install.sh:3031-3048). On a host where the user had no
   subordinate id ranges, preparation runs `podman system migrate` for the
   ranges it added and names any running container that stops
-  (lib/install.sh:1722-1730).
+  (lib/install.sh:1811-1819).
 - Linux builds take no `--dns` and resolve through the host's resolver as
   it stands in preparation (lib/install.sh:61); macOS builds resolve
   through `--dns 1.1.1.1` (release/bootstrap.tsv, literal build-dns;
@@ -1154,13 +1163,13 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   reviewed digest in release/images.lock, with its platforms, source commit
   and signer (docs/release-inputs.md). Before any interruption an install
   checks the lock, this host's platform and the proxy's interfaces
-  (lib/install.sh:1466-1532) and, with cosign, the
-  signatures (lib/install.sh:1544-1572). The
+  (lib/install.sh:1548-1614) and, with cosign, the
+  signatures (lib/install.sh:1626-1654). The
   quadlet still names `:latest` (deb/quadlet/tor-haproxy.container:14), which activation
-  points at the locked image (lib/install.sh:2892-2901).
+  points at the locked image (lib/install.sh:3085-3094).
   Each generation's manifest records the source commit, the local image
   ids, the locked references and the signature results
-  (lib/install.sh:297-372).
+  (lib/install.sh:359-446).
 - The standard and hardened installers share one build policy, one
   preparation and one transaction per platform. Before Sub-plan 4 Task 1.1
   they had drifted (build flags, the bridge-eval agent, fetch-bridges.sh,
@@ -1175,29 +1184,29 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   `pre`/`post` (mac/start-container-root.sh:290-294). That is VPN state the
   installer does not own (ARCH-06); the installer itself never calls `pre`.
 - Linux drives Mullvad's DNS setting since the 2026-10-12 Mullvad findings
-  plan (BL-048, DEC-019; lib/install.sh:2419-2437). Connected Mullvad
+  plan (BL-048, DEC-019; lib/install.sh:2612-2630). Connected Mullvad
   rewrote the pin within milliseconds unless its setting was custom
   127.0.0.1, and with that setting and nothing answering the host had no DNS
   (measured 2026-10-12, Mullvad 2026.3). With `mullvad` installed, once the
-  source is staged (install-deb.sh:78, install-deb-hardened.sh:99) the
+  source is staged (install-deb.sh:80, install-deb-hardened.sh:99) the
   install reads `mullvad dns get` and refuses (exit 1) on output it does not
-  know (lib/install.sh:2450-2463). It records the setting it found and the
+  know (lib/install.sh:2643-2656). It records the setting it found and the
   one from before nice-dns in `generations/<gen>/mullvad-dns.tsv`, 0600. A
   found custom 127.0.0.1 inherits the previous generation's earlier setting
   or, with no record, stands in as Mullvad's default. It switches to the
   default only when the setting is loopback-only custom, no nice-dns stack
-  runs and none of its servers answers (lib/install.sh:2556-2587). After
-  the pin it sets custom 127.0.0.1 (lib/install.sh:2591-2596, called at
-  lib/install.sh:2649); the pin check then retries up to 5 times, 1 s
-  apart (lib/install.sh:1291-1303). A failed preparation, including a signal,
+  runs and none of its servers answers (lib/install.sh:2749-2780). After
+  the pin it sets custom 127.0.0.1 (lib/install.sh:2784-2789, called at
+  lib/install.sh:2842); the pin check then retries up to 5 times, 1 s
+  apart (lib/install.sh:1373-1385). A failed preparation, including a signal,
   and a rollback put back the setting the install found
-  (lib/install.sh:2517-2532, lib/install.sh:1380-1383). Uninstall restores
+  (lib/install.sh:2710-2725, lib/install.sh:1462-1465). Uninstall restores
   the setting from before nice-dns while it is still custom 127.0.0.1, and
   otherwise leaves the owner's setting alone; with no record it sets the
   default. A setting or record it cannot read fails the uninstall
-  (lib/install.sh:2603-2624, called at lib/install.sh:2697). If the host
+  (lib/install.sh:2796-2817, called at lib/install.sh:2890). If the host
   then does not resolve, it names `mullvad reconnect`
-  (lib/install.sh:2630-2635). Whether the resolver record taken while
+  (lib/install.sh:2823-2828). Whether the resolver record taken while
   Mullvad was connected resolves after an uninstall with Mullvad
   disconnected is baseline: unverified [SEC-OWNED-RESTORE]
   [PRIV-NO-HOST-PUBLIC].
@@ -1210,17 +1219,17 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   password, in `~/.local/state/nice-dns/secrets/pihole/pihole_webpassword`
   (directory 0700, file 0600). Preparation generates it once or keeps it,
   and refuses a symlink, another owner, a file others can read, an empty
-  or a multi-line file rather than replace it (lib/install.sh:403-442;
-  install-deb.sh:88, install-deb-hardened.sh:109, install-mac.sh:154,
+  or a multi-line file rather than replace it (lib/install.sh:477-516;
+  install-deb.sh:90, install-deb-hardened.sh:109, install-mac.sh:154,
   install-mac-hardened.sh:169). Linux hands it to podman by path as the
-  secret `nice-dns-pihole-webpassword` (lib/install.sh:434), which the
+  secret `nice-dns-pihole-webpassword` (lib/install.sh:508), which the
   quadlet mounts for uid 1000 (deb/quadlet/pi-hole.container:33-34).
   macOS mounts the directory read-only at /run/secrets at both launch
-  sites (lib/install.sh:3500-3513, mac/start-container.sh:537-550). Both
+  sites (lib/install.sh:3693-3706, mac/start-container.sh:537-550). Both
   images read it through `WEBPASSWORD_FILE` and refuse to start when it is
   missing, unreadable or empty (pihole/nd-start.sh:30-38; the
   hardened base's start.sh, pi-hole-hardened 4574d52). Uninstall removes
-  it (lib/install.sh:445-451). Before Task 2.1 the hardened image served
+  it (lib/install.sh:519-525). Before Task 2.1 the hardened image served
   the admin API with no password and the standard image printed a random
   one to its log on every start [SEC-ADMIN-AUTH] [PRIV-NO-SECRETS].
 - Capabilities are per image (deb/persistent-podman.sh:135-136): the standard
@@ -1228,7 +1237,7 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   (deb/quadlet/pi-hole-standard.conf:13-14); the hardened image keeps
   NET_BIND_SERVICE with no-new-privileges
   (deb/quadlet/pi-hole-hardened.conf:11-13). macOS runs the standard set for
-  both (lib/install.sh:3505). pihole-FTL runs as uid 1000 in both. Pi-hole's
+  both (lib/install.sh:3698). pihole-FTL runs as uid 1000 in both. Pi-hole's
   NTP server and client are off (pihole/etc/pihole.toml:492, 502, 515), so
   it listens on :53, :80 and :443 only (tests/integration/deployment-security.sh)
   [SEC-LEAST-PRIV] [SEC-LISTENERS].
@@ -1236,79 +1245,90 @@ Sources: ARCH-06, ARCH-08, design "Installers and persistence".
   instance state too. Every entrypoint checks it before any change: a
   relative path or one a Volume= or `-v` mount cannot carry, a symlink and
   a directory others can write are refused
-  (lib/install.sh:554-567; install-deb.sh:75, install-deb-hardened.sh:96,
+  (lib/install.sh:628-641; install-deb.sh:77, install-deb-hardened.sh:96,
   install-mac.sh:144, install-mac-hardened.sh:159). It is an owned path, so
   a failed install puts it back or removes the one it created
-  (lib/install.sh:1037, lib/install.sh:1050), and only an uninstall that gave
+  (lib/install.sh:1119, lib/install.sh:1132), and only an uninstall that gave
   host DNS back removes it: the files nice-dns manages there, then the
   directory when that emptied it; anything else under the path stays
-  (lib/install.sh:593-603). Checked per entrypoint
+  (lib/install.sh:667-677). Checked per entrypoint
   by tests/integration/route-mount.sh [SEC-OWNED-RESTORE].
 - Since Sub-plan 4 Task 2.2 each deployment keeps its instance state across
   repair, reinstall, proxy and Pi-hole image switches, failed installs and
-  upgrades; only uninstall removes it (lib/install.sh:591-617), and only
+  upgrades; only uninstall removes it (lib/install.sh:665-691), and only
   once host DNS was given back (and, on macOS, nice-dns-helper removed): a
   failed or interrupted restore keeps the
   state, the admin password and the current-generation marker for the retry
-  or a reinstall (lib/install.sh:2740-2759, called at lib/install.sh:2729 and
-  lib/install.sh:3367) [SEC-OWNED-RESTORE]. The generation records and the
+  or a reinstall (lib/install.sh:2933-2952, called at lib/install.sh:2922 and
+  lib/install.sh:3560) [SEC-OWNED-RESTORE]. The generation records and the
   bridges mode (`bridges-mode.env`, so a later install starts with bridges
   on) go with them, then the state and config directories when empty
-  (lib/install.sh:2745-2757). Tor state: the Linux volume
+  (lib/install.sh:2938-2950). Tor state: the Linux volume
   nice-dns-tor-<proxy> (deb/quadlet/tor-haproxy.container:20,
   deb/quadlet/tor-socat.container:16), on macOS
   ~/.local/state/nice-dns/tor-<proxy>, now mounted by the installer's run
-  too (lib/install.sh:3528, mac/start-container.sh:590). The root anchor:
+  too (lib/install.sh:3721, mac/start-container.sh:590). The root anchor:
   WF-DNS-001. The operator's Pi-hole lists (user decision: lists survive,
   configuration comes from the image): gravity.db on the volume
   nice-dns-pihole-lists (pihole/etc/pihole.toml:946,
-  deb/quadlet/pi-hole.container:19, lib/install.sh:3503,
+  deb/quadlet/pi-hole.container:19, lib/install.sh:3696,
   mac/start-container.sh:540). Each image keeps its build's gravity.db as a
   seed; pihole/nd-start.sh uses the volume as it is while the seed ids
   match and otherwise carries the operator's rows into the new seed
   (pihole/nd-start.sh:47, pihole/merge-lists.sql), keeping the previous
   file. macOS creates its volumes and hands them to the image's user in the
-  interruption window (lib/install.sh:480-524, lib/install.sh:3319):
+  interruption window (lib/install.sh:554-598, lib/install.sh:3512):
   Apple's volumes start root-owned and empty. Checked per entrypoint by
   tests/integration/lifecycle-transitions.sh, whose failed steps must leave
   the previous deployment exactly as it was [SEC-OWNED-RESTORE].
 - All four entrypoints refuse to run as root
-  (install-deb.sh:13, install-deb-hardened.sh:34,
+  (install-deb.sh:15, install-deb-hardened.sh:34,
   install-mac.sh:13, install-mac-hardened.sh:31). The
   macOS agent may run only three helper verbs under sudo
   (mac/start-container.sudoers:7); the installer verbs (snapshot, check,
   restore, status, discard) run under the operator's own sudo, through
   root-ops' `agent` verb (mac/root-ops:115). Every root step of the
   installers is a root-ops verb, run as `sudo bash <tree>/<os>/root-ops <verb>`
-  (lib/root.sh:228, lib/root.sh:300), or, once nice-dns-helper is installed and the tree is one it
+  (lib/root.sh:232, lib/root.sh:304), or, once nice-dns-helper is installed and the tree is one it
   takes, through the helper, which runs the root-held copy of root-ops: by
-  pkexec on Linux (lib/root.sh:209-218; `remove-helper` always goes through sudo, OD-6), as a setuid program on macOS for the user who
-  installed it (lib/root.sh:293-295; `runtime` always goes through sudo,
-  lib/root.sh:291, BL-052); an
+  pkexec on Linux (lib/root.sh:213-222; `remove-helper` always goes through sudo, OD-6), as a setuid program on macOS for the user who
+  installed it (lib/root.sh:297-299; `runtime` always goes through sudo,
+  lib/root.sh:295, BL-052); an
   unknown verb exits 2 before anything runs
   (deb/root-ops:168).
 - Since Sub-plan 6 Task 2.1 a Linux install fetches the GUI's release asset
-  in preparation (lib/install.sh:2055) and keeps it only when its sha256 is
-  the one release/assets.lock pins (lib/install.sh:2076-2081). No row, a
+  in preparation (lib/install.sh:2144) and keeps it only when its sha256 is
+  the one release/assets.lock pins (lib/install.sh:2165-2170). No row, a
   failed download or a wrong sha256 leaves the GUI out with one note
-  (lib/install.sh:2048) and the install goes on. A file whose sha256 cannot
+  (lib/install.sh:2137) and the install goes on. A file whose sha256 cannot
   be taken at all (no sha256 tool answered) is said by name and stops that
-  step (lib/install.sh:1536-1540, BL-021). Only a whole install
-  publishes it (lib/install.sh:636): the three files beside the kept source,
+  step (lib/install.sh:1618-1622, BL-021). Only a whole install
+  publishes it (lib/install.sh:710, lib/install.sh:2461): the three files beside the kept source,
   then the program beside the command, the launcher and the icon, each by
-  rename, and where they went in published.tsv (lib/install.sh:2088,
-  lib/install.sh:2169). The uninstall removes them before the command
-  (lib/install.sh:834, lib/install.sh:2275). Both refresh an icon cache
+  rename, and where they went in published.tsv (lib/install.sh:2177,
+  lib/install.sh:2258). The uninstall removes them before the command
+  (lib/install.sh:915, lib/install.sh:2364). Both refresh an icon cache
   another program left in the user's icon directory, and make none
-  (lib/install.sh:2036). Checked by
+  (lib/install.sh:2125). Checked by
   tests/integration/install-prepare.sh and tests/live/gui-linux.sh.
+- Since the 2026-12-31 terminal UI plan a Linux install picks one UI
+  (lib/install.sh:319): the owner's NICE_DNS_UI, else the choice the running
+  install recorded, else a desktop session file (lib/install.sh:308). For the
+  terminal UI, preparation fetches nice-dns-tui (lib/install.sh:2384) and a
+  whole install publishes it beside the command (lib/install.sh:2417); then
+  the window and the helper go, or the terminal UI when the window was
+  published (lib/install.sh:2457). Such an install keeps its root steps to
+  sudo (lib/install.sh:440, lib/root.sh:116). The record's `ui` and
+  `ui_installed` hold the choice and the result. Checked by
+  tests/integration/ui-choice.sh; on a real server without a desktop it is
+  baseline: unverified until that plan's Stage 3.
 - Since Sub-plan 7 Task 2.1 a macOS install does the same with the menu-bar
-  app's zip (lib/install.sh:2916, lib/install.sh:2055). Only a whole install
-  lands it (lib/install.sh:2182): unpacked with ditto beside the kept source
-  (lib/install.sh:2206), nice-dns.app alone, its quarantine stripped
-  (lib/install.sh:2223), its program answering --version, then renamed into
-  ~/Applications (lib/install.sh:2246). The uninstall removes it
-  (lib/install.sh:2270). Checked by tests/integration/install-prepare.sh and
+  app's zip (lib/install.sh:3109, lib/install.sh:2144). Only a whole install
+  lands it (lib/install.sh:2271): unpacked with ditto beside the kept source
+  (lib/install.sh:2295), nice-dns.app alone, its quarantine stripped
+  (lib/install.sh:2312), its program answering --version, then renamed into
+  ~/Applications (lib/install.sh:2335). The uninstall removes it
+  (lib/install.sh:2359). Checked by tests/integration/install-prepare.sh and
   tests/live/gui-mac.sh.
 
 ### Platform notes
@@ -1522,20 +1542,20 @@ Sources: ARCH-07, design "Bridge lifecycle".
   and keeps the cache (mac/start-container.sh:148-150). Tor's DataDirectory
   persists (mac/start-container.sh:45, mac/start-container.sh:590).
 - The macOS installers run the fetcher without `--force`, and only while
-  the bridges mode is on (lib/install.sh:3173-3178). They require at least
-  three bridges (lib/install.sh:3202-3205); with the mode off they fetch and
-  require none and pass `TOR_BRIDGES=off` (lib/install.sh:3191,
-  lib/install.sh:3198-3201). Since Sub-plan 4 Task 1.1 both pass every
+  the bridges mode is on (lib/install.sh:3366-3371). They require at least
+  three bridges (lib/install.sh:3395-3398); with the mode off they fetch and
+  require none and pass `TOR_BRIDGES=off` (lib/install.sh:3384,
+  lib/install.sh:3391-3394). Since Sub-plan 4 Task 1.1 both pass every
   BRIDGEn to the proxy; the hardened one used to pass only BRIDGE1 and
   BRIDGE2.
 - Bridges mode (the 2026-11-05 bridges toggle). `nice-dns bridges
-  on|off|status` (nice-dns:700) writes the mode file by rename
-  (nice-dns:663-678) and refuses an install whose launcher does not pass
-  `TOR_BRIDGES` (nice-dns:727-730). A changed mode takes the controller's
-  lock (nice-dns:741) and runs nd_bridges_mode_change (nice-dns:751), which
+  on|off|status` (nice-dns:773) writes the mode file by rename
+  (nice-dns:736-751) and refuses an install whose launcher does not pass
+  `TOR_BRIDGES` (nice-dns:800-803). A changed mode takes the controller's
+  lock (nice-dns:814) and runs nd_bridges_mode_change (nice-dns:824), which
   checks the lock token, journals `mode-change` and restarts the service
   (lib/recovery.sh:1150-1156). `off` prints what the ISP sees first
-  (nice-dns:747). The consumers read the mode as data: nd_bridges_mode
+  (nice-dns:820). The consumers read the mode as data: nd_bridges_mode
   (lib/recovery.sh:1136); the Linux quadlets pass it in through
   `[Service] EnvironmentFile=-` and `PodmanArgs=--env TOR_BRIDGES`
   (deb/quadlet/tor-socat.container:26, deb/quadlet/tor-socat.container:42,
@@ -1569,7 +1589,9 @@ or its twice-daily update schedule fires.
 On Linux the GUI is `nice-dns-gui` (gui/linux, Sub-plan 6): it reads
 `status --tsv` when its window opens and every 5 s, and runs `update
 --check` and `update` (and every other action of gui/share/actions.tsv) when
-the person clicks. On macOS it is the menu-bar app
+the person clicks. On a machine without a desktop the UI is `nice-dns-tui`
+(gui/tui), in a terminal: the same reads and the same actions, by key.
+`nice-dns ui` opens the one that is installed. On macOS it is the menu-bar app
 `~/Applications/nice-dns.app` (gui/mac, Sub-plan 7): the same reads and the
 same actions, from its menu-bar panel or its window.
 
@@ -1593,7 +1615,7 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
    the answer for `status`: `current`, `available` (the commits differ,
    usually the branch is newer) or `unknown`. A check of another branch keeps
    nothing. An install that activates a generation drops a kept check made
-   for another commit or branch (lib/install.sh:626, lib/install.sh:649-656),
+   for another commit or branch (lib/install.sh:700, lib/install.sh:724-731),
    so `status` says `unknown never-checked` until the next check rather than
    `current` for a commit no longer installed (2026-11-18 sweep, Sub-plan 2). The controller runs the published `nice-dns update --check`
    itself twice a day, bounded to 60 s, and never installs
@@ -1604,7 +1626,7 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
    timed-out check is kept as `unknown` with its time. Shadow mode installs
    no update schedule, `nice-dns-health stop` stops it with the others, and
    `status` prints `update auto loaded|stopped` from the schedule's files
-   only (lib/status.sh:248-256). Each check is one `git ls-remote` over
+   only (lib/status.sh:251-259). Each check is one `git ls-remote` over
    HTTPS to github.com, not through Tor.
 4. `update` without `--check` installs a different commit through WF-DNS-003
    step 8, with the recorded choices, then checks again; the last line of its
@@ -1656,36 +1678,42 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
   health/nice-dns-health:566 for `run` and health/nice-dns-health:1364 for
   `tick`). `nice-dns-health status` lists its `container:` records
   (health/nice-dns-health:1122).
-- lib/status.sh nd_status_rows prints the rows (lib/status.sh:123-288; the
+- lib/status.sh nd_status_rows prints the rows (lib/status.sh:123-291; the
   `bridges` rows through _nd_st_bridges, lib/status.sh:96-117); every
   file it opens goes through _nd_st_reach (lib/status.sh:45-58); epochs are
   plain numbers (lib/status.sh:39); a pass dated after the clock is
-  `stale future` (lib/status.sh:200); the admin row is the credential's path
-  (lib/status.sh:274).
+  `stale future` (lib/status.sh:203); the admin row is the credential's path
+  (lib/status.sh:277).
 - `nice-dns status` sources that library from the checkout or the kept source
-  and adds the install hint (nice-dns:597-656).
+  and adds the install hint (nice-dns:620-729).
 - The check is the only network call, bounded by `timeout 55`
-  (nice-dns:508), and writes the cache by rename into an existing controller
-  state directory only, for the recorded branch only (nice-dns:462-475,
-  nice-dns:486-524). `update` refuses `--local`, installs nothing on
-  `unknown` (nice-dns:564), prints `already current` (nice-dns:574) and
+  (nice-dns:531), and writes the cache by rename into an existing controller
+  state directory only, for the recorded branch only (nice-dns:485-498,
+  nice-dns:509-547). `update` refuses `--local`, installs nothing on
+  `unknown` (nice-dns:587), prints `already current` (nice-dns:597) and
   otherwise runs cmd_reinstall from a clone of the checked branch, then checks
-  again (nice-dns:538-591).
+  again (nice-dns:561-614).
 - The Linux GUI re-reads the status every 5 s (gui/linux/src/window.rs:34,
   gui/linux/src/window.rs:1597) off the main loop (gui/linux/src/window.rs:1571),
   describes it without GTK (gui/linux/src/window.rs:160, the command found as
-  a terminal finds it: gui/core/src/runner.rs:142), holds the redraw while a
+  a terminal finds it: gui/core/src/runner.rs:150), holds the redraw while a
   selector's list or the switch question is open and then draws the latest
   read (gui/linux/src/window.rs:964), and runs an action through
   gui/linux/src/window.rs:582 with the argv of gui/core/src/actions.rs:118
   (gui/share/actions.tsv). A check's `available` opens the confirmation
   (gui/linux/src/window.rs:873). An install fetches the GUI in preparation
-  (lib/install.sh:2055), publishes it after a whole install
-  (lib/install.sh:2088) and an uninstall removes it (lib/install.sh:2267).
-- The problem card's text is made at gui/core/src/problem.rs:54 for Linux
+  (lib/install.sh:2144), publishes it after a whole install
+  (lib/install.sh:2177) and an uninstall removes it (lib/install.sh:2356).
+- The terminal UI reads the status every 5 s off its drawing thread
+  (gui/tui/src/main.rs:94) and runs an action on a terminal of its own
+  (gui/tui/src/main.rs:112, gui/tui/src/pty.rs:105), so sudo's prompt comes
+  up in it. When its own terminal goes, the action runs to its end and a
+  question gets the end of input (gui/tui/src/pty.rs:198,
+  gui/tui/src/pty.rs:46). `nice-dns ui` is nice-dns:696.
+- The problem card's text is made at gui/core/src/problem.rs:57 for Linux
   and gui/mac/Sources/NiceDNSKit/Problem.swift:50 for macOS; a repair counts
-  as under way for at most 900 s (gui/core/src/problem.rs:40). Both are
-  tested against gui/share/fixtures/problems.tsv. No window draws it yet
+  as under way for at most 900 s (gui/core/src/problem.rs:43). Both are
+  tested against gui/share/fixtures/problems.tsv. The terminal UI draws it; no window does yet
   (2026-12-31 GUI refresh, Sub-plan 1); the windows still show the level's
   headline.
 - The macOS menu-bar app (Sub-plan 7) reads the status when it starts and
@@ -1696,9 +1724,9 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
   the argv the bundled copy of gui/share/actions.tsv gives
   (gui/mac/Sources/NiceDNSKit/Actions.swift:155); its menu-bar item and the
   panel it opens are made at gui/mac/Sources/NiceDNSGUI/MenuBar.swift:20. A macOS install fetches it in
-  preparation (lib/install.sh:2916), lands it in ~/Applications after a
-  whole install (lib/install.sh:2182) and an uninstall removes it
-  (lib/install.sh:2270).
+  preparation (lib/install.sh:3109), lands it in ~/Applications after a
+  whole install (lib/install.sh:2271) and an uninstall removes it
+  (lib/install.sh:2359).
 
 ### Platform notes
 

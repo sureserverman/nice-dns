@@ -217,6 +217,28 @@ the host (GTK 4.14 and libadwaita 1.5); otherwise the install goes on and
 says `GUI not installed` with the reason. An uninstall removes all of it,
 wherever `published.tsv` says it went.
 
+This is the asset of a machine whose UI is the window (`docs/cli-contract.md`,
+`--ui`); one whose UI is another fetches neither it nor the helper.
+
+## Release assets: the terminal UI
+
+`nice-dns-tui` (`gui/tui`) is built by the same job as the Linux GUI, for
+`linux/amd64` and `linux/arm64`, as one static program
+(`-C target-feature=+crt-static`; the job refuses one that is not
+`static-pie linked`), and attached as `nice-dns-tui-linux-<arch>` with a
+`.sha256` beside it. The lock pins each as `asset tui linux <arch> <url>
+<sha256>`; the script above records them with the others (a release before
+v1.7.0 has none).
+
+An install whose UI is the terminal one downloads this host's program in
+preparation (declared in `release/bootstrap.tsv` as `tui-asset`, the same
+three tries on a failed lookup or connect) and keeps it only when its sha256
+is the lock's. Only a fully successful install publishes it, by rename, as
+`nice-dns-tui` beside the `nice-dns` command, once it has answered
+`--version` there. Without an asset, a download or a matching sha256, the
+install goes on and says that the terminal UI is not installed and why, also
+in its last lines. An uninstall removes it.
+
 ## Release assets: the macOS menu-bar app
 
 `nice-dns.app` (`gui/mac`, Swift, macOS 13 or later) is built by the same
