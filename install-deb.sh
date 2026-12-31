@@ -2,6 +2,8 @@
 # Usage: install-deb.sh [haproxy|socat|uninstall] [branch]
 #   first arg defaults to 'haproxy'; 'uninstall' removes the stack and exits.
 #   branch defaults to 'main' and is ignored for 'uninstall'.
+#   NICE_DNS_UI=auto|window|terminal|none picks the UI (default: the recorded
+#   choice, or auto: the window on a desktop, the terminal UI without one).
 
 set -euo pipefail
 

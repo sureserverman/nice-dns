@@ -20,6 +20,9 @@
 # On both, "the version the tree expects" also means the root-held root-ops
 # copy the helper runs is byte for byte the tree's: a copy left by an older
 # install, or a rollback to an older tree, keeps to sudo.
+# ND_ROOT_SUDO_ONLY=1, set by an install whose UI is not the window (DEC-036:
+# it removes the helper at its end), keeps every step to sudo, which then asks
+# once for all of them.
 # When the helper refuses a step (exit 2: a tree or argument it does not take,
 # or root-ops refusing the verb; root-ops turns a step's own 2 into 124, so a
 # 2 always means nothing ran) or pkexec cannot authorise it (127: no agent, or
@@ -110,6 +113,7 @@ _nd_root_held_is_tree() {
 # _nd_root_helper_deb [any]: prints the helper's path when it can be used.
 _nd_root_helper_deb() {
   local h
+  [ "${ND_ROOT_SUDO_ONLY:-0}" != 1 ] || return 1
   h="$(_nd_root_helper_file_deb)" || return 1
   _nd_root_tree_ok || return 1
   if [ "${1:-}" != any ]; then

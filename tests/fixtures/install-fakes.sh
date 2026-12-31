@@ -652,6 +652,9 @@ ip_env() {
   IP_TREE="$IP_W/src/nice-dns" IP_HOME="$IP_W/home" IP_BIN="$IP_W/bin"
   FAKE="$IP_W/fake" FAKE_LOG="$IP_W/fake/calls.log"
   mkdir -p "$FAKE" "$IP_HOME" "$IP_W/tmp"
+  # /usr/share as the UI's detection reads it (ND_INST_SHARE): a desktop.
+  IP_SHARE="$IP_W/share"
+  mkdir -p "$IP_SHARE/xsessions"; : >"$IP_SHARE/xsessions/x.desktop"
   : >"$FAKE_LOG"
   ip_tree "$IP_TREE"
   ip_tree "$FAKE/upstream"
@@ -680,7 +683,7 @@ ip_run() {
   IP_OUT="$(cd "$cwd" && env -i HOME="$IP_HOME" USER=tester LOGNAME=tester PATH="${IP_PATH_EXTRA:+$IP_PATH_EXTRA:}$IP_BIN" \
     TMPDIR="$IP_W/tmp" XDG_STATE_HOME="$IP_HOME/.local/state" XDG_CONFIG_HOME="$IP_HOME/.config" XDG_DATA_HOME="${IP_XDG_DATA_HOME:-}" \
     XDG_RUNTIME_DIR="$IP_W/run" FAKE="$FAKE" FAKE_LOG="$FAKE_LOG" FAKE_UNAME="$IP_UNAME" FAKE_ARCH="$IP_ARCH" \
-    ND_INST_ETC="$IP_W/etc" ND_INST_SUDO_KEEPALIVE=0 ND_INST_REQUIRE_SIGNATURES="${ND_INST_REQUIRE_SIGNATURES:-}" FAKE_ROOT="${FAKE_ROOT:-}" ND_INST_ROOT="${FAKE_ROOT:-}" ND_PERSIST_ROOT="${ND_PERSIST_ROOT:-}" ND_INST_HELPER_STAGED="${ND_INST_HELPER_STAGED:-}" ND_INST_ROOT_OWNER="${ND_INST_ROOT_OWNER:-}" ND_INST_BREW_DIRS="${ND_INST_BREW_DIRS:-$IP_W/no-brew}" bash "$@" 2>&1 </dev/null)"
+    ND_INST_ETC="$IP_W/etc" ND_INST_SHARE="$IP_SHARE" NICE_DNS_UI="${IP_UI:-}" ND_INST_SUDO_KEEPALIVE=0 ND_INST_REQUIRE_SIGNATURES="${ND_INST_REQUIRE_SIGNATURES:-}" FAKE_ROOT="${FAKE_ROOT:-}" ND_INST_ROOT="${FAKE_ROOT:-}" ND_PERSIST_ROOT="${ND_PERSIST_ROOT:-}" ND_INST_HELPER_STAGED="${ND_INST_HELPER_STAGED:-}" ND_INST_ROOT_OWNER="${ND_INST_ROOT_OWNER:-}" ND_INST_BREW_DIRS="${ND_INST_BREW_DIRS:-$IP_W/no-brew}" bash "$@" 2>&1 </dev/null)"
   IP_RC=$?
 }
 ip_install() { ip_run "$IP_TREE/$1.sh" "${@:2}"; }

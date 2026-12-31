@@ -146,7 +146,10 @@ nd_status_rows() {
       _nd_st_row install variant "$(_nd_st_field "$m" variant)"
       _nd_st_row install pihole "$(_nd_st_field "$m" pihole)"
       _nd_st_row install platform "$(_nd_st_field "$m" platform)"
-      _nd_st_row install lock "$(_nd_st_field "$m" lock)" ;;
+      _nd_st_row install lock "$(_nd_st_field "$m" lock)"
+      # window, terminal or none; no row for a record from before the choice.
+      v="$(_nd_st_field "$m" ui_installed)"
+      [ -z "$v" ] || _nd_st_row install ui "$v" ;;
     1)
       m=""
       _nd_st_row install installed no

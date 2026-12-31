@@ -42,6 +42,7 @@ installers	integration	installers-interaction
 installers	integration	installers-persistence
 installers	integration	install-steps
 installers	integration	nice-dns-cli
+installers	integration	ui-choice
 installers	integration	command-recovery-dryrun
 qualification	unit	harness-contracts
 qualification	unit	qualification-coverage

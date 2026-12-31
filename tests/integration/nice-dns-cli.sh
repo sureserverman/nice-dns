@@ -80,6 +80,7 @@ where=checkout
 [ -f "\$(dirname "\$0")/from-clone" ] && where=clone
 case "\$0" in *"/.local/share/nice-dns/source/"*) where=snapshot ;; esac
 echo "installer[\$where] $s.sh \$*" >>"$CL_LOG"
+[ -z "\${NICE_DNS_UI:-}" ] || echo "ui \$NICE_DNS_UI" >>"$CL_LOG"
 [ -z "\${ND_INST_HARDENED_SIBLING:-}" ] || echo "sibling \$ND_INST_HARDENED_SIBLING" >>"$CL_LOG"
 # An install from a clone records that clone's commit (\$FAKE/new_commit).
 if [ -f "$CL_FAKE/new_commit" ] && [ "\${CL_INSTALLER_RC:-0}" = 0 ]; then
@@ -168,10 +169,39 @@ t_root_is_refused_with_the_installers_message() {
   assert_match 'as a regular user, not with sudo\.' "$msg" "the installers word it the same"
 }
 
+# --ui reaches the installer as NICE_DNS_UI; with no --ui the installer reads
+# its own record, so nothing is passed (tests/integration/ui-choice.sh).
+t_ui_is_handed_to_the_installer() {
+  local v
+  cl_world Linux; cl_record haproxy standard main
+  for v in auto window terminal none; do
+    : >"$CL_LOG"; cl_run "$CL_TREE/nice-dns" install --ui "$v"
+    assert_rc 0 "$CL_RC" "install --ui $v: $CL_ERR"
+    assert_eq "ui $v" "$(cl_calls '^ui ')" "install hands on $v"
+    : >"$CL_LOG"; cl_run "$CL_TREE/nice-dns" reinstall socat --ui "$v"
+    assert_eq "ui $v" "$(cl_calls '^ui ')" "reinstall hands on $v"
+  done
+  : >"$CL_LOG"; cl_run "$CL_TREE/nice-dns" reinstall
+  assert_eq "" "$(cl_calls '^ui ')" "no --ui: the installer reads its record"
+  up_world Linux; up_remote "$UP_REMOTE"
+  cl_run "$CL_TREE/nice-dns" update --ui terminal
+  assert_eq "ui terminal" "$(cl_calls '^ui ')" "update hands it on"
+  cl_world Darwin
+  for v in terminal none; do
+    cl_run "$CL_TREE/nice-dns" install --ui "$v"
+    assert_rc 2 "$CL_RC" "macOS: --ui $v is a usage error"
+    assert_match '--ui takes auto or window on macOS' "$CL_ERR" "macOS: $v says why"
+    assert_eq "" "$(cl_calls .)" "macOS: $v runs nothing"
+  done
+  cl_run "$CL_TREE/nice-dns" install --ui window
+  assert_eq "ui window" "$(cl_calls '^ui ')" "macOS: window is handed on"
+}
+
 t_unknown_commands_and_options_are_usage_errors() {
   local args
   cl_world Linux
   for args in "" "frobnicate" "install --nope" "install --local" "install --standard" "install haproxy socat" \
+              "install --ui" "install --ui screen" "install --ui --hardened" "reinstall --ui Window" \
               "install --branch" "install --branch --hardened" "uninstall --hardened" "restart --hardened" "reinstall --nope"; do
     # shellcheck disable=SC2086  # each row is a word list
     cl_run "$CL_TREE/nice-dns" $args
@@ -707,6 +737,9 @@ t_status_rows_cover_every_group_without_running_anything() {
     assert_eq yes "$(st_val install installed)" "$u: installed"
     assert_eq main "$(st_val install branch)" "$u: branch"
     assert_eq "$ST_PLAT" "$(st_val install platform)" "$u: platform"
+    assert_eq "" "$(st_val install ui)" "$u: a record without a UI prints none"
+    printf 'ui\tauto\nui_installed\tterminal\n' >>"$ST_INST/generations/g1/prepare.tsv"; st_rows
+    assert_eq terminal "$(st_val install ui)" "$u: the UI that is installed"
     assert_eq active "$(st_val controller mode)" "$u: controller mode"
     assert_eq $((ST_NOW - 30)) "$(st_val controller last_pass)" "$u: last pass"
     assert_eq OK "$(st_val controller verdict)" "$u: verdict"
@@ -1139,6 +1172,8 @@ t_update_check_takes_only_branch() {
   assert_rc 2 "$CL_RC" "--check with --force is a usage error"
   cl_run "$CL_TREE/nice-dns" update --check socat
   assert_rc 2 "$CL_RC" "--check with a choice is a usage error"
+  cl_run "$CL_TREE/nice-dns" update --check --ui none
+  assert_rc 2 "$CL_RC" "--check with --ui is a usage error"
   assert_eq "" "$(cl_calls '^git ')" "and nothing is asked"
 }
 
