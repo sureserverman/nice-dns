@@ -1639,7 +1639,7 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
    The Linux window is one page: the headline, the problem card, the lookup
    path with each step's checks under it, the everyday controls and the last
    repair; a gear opens Settings, which holds the rare controls. A different
-   version is offered by a banner on that page and nowhere else. The macOS
+   version is announced by a banner on that page and nowhere else. The macOS
    window still has three views. The proxy and the Pi-hole flavour are each a
    selector in one place (Linux: Settings; macOS: the Setup view), over the
    four `switch` rows of gui/share/actions.tsv. Picking the other value asks first
@@ -1647,7 +1647,8 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
    the installed value, and a value `status` does not name disables it as
    `unknown`. Both GUIs draw one status level from the rows
    (gui/share/checks.tsv names each check and says whether its failure means
-   DNS is down or needs attention), show an action's output only while it
+   DNS is down or needs attention; the Linux window says attention, not down,
+   when the problem card says that DNS works), show an action's output only while it
    runs or after it ends, and open that output by themselves when it fails.
    The Linux window also shows the steps an install announces, the current one
    and the elapsed time, and a failure names the step it stopped in.

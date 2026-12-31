@@ -224,8 +224,9 @@ and nothing else:
   checks that belong to no step. A step of the path opens its checks under
   it. While the card has a button, that button stands in for Run checks. The
   gear opens Settings: the two selectors, the installed version, the update
-  check, restart, reinstall and uninstall. A different version is offered by
-  a banner on the page and nowhere else.
+  check, restart, reinstall and uninstall. A different version is announced
+  by a banner on the page and nowhere else; Check now asks at once whether to
+  install the one it finds.
 - Every button, the two switches and the update banner is a row of
   `gui/share/actions.tsv`: the command words it runs as a subprocess of
   `nice-dns` or `nice-dns-health` (the first on `PATH`, else where the
@@ -258,7 +259,7 @@ Its hooks are for tests and live proofs, not for people. A picture is
 | `--view main\|settings` | With `--screenshot`: the page, or the page with Settings open. |
 | `--dark` | With `--screenshot`: the dark appearance. |
 | `--width <px>` | With `--screenshot`: the window's width, 360 to 4000. |
-| `--run <id>` | With `--screenshot`: starts action `id` first, with no dialog, so the picture shows it running or ended. The action really runs. |
+| `--run <id>` | With `--screenshot`: starts action `id` first, with no dialog, so the picture shows it running or ended. The action really runs, and the hook does not wait for it: it exits about 2 s later, and the command, with nobody reading its output, may stop partway (an install rolls back). Use it with a fake `nice-dns`; `--run-action` runs an action to its end. |
 | `--run-action <id> --exit` | Runs one action of the table with no dialog, prints the log pane and exits with the action's status. |
 | `--probe <id>` | Clicks `id` as a person would and prints what the window shows before, during and after (the test suite's hook). For a selector id it prints the question with its dialog open, then answers Switch, so the switch really runs; with `NICE_DNS_GUI_PROBE_ANSWER=cancel` it answers Not now. It also prints which actions the page and Settings offer. |
 | `--probe steps` | Presses each step of the lookup path from the keyboard and prints the checks under it, then those of no step. |
