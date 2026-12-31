@@ -331,8 +331,60 @@ t_macos_launch_paths_mount_the_instance_state() {
       run="$(ip_last "$FAKE_LOG" '^container system start$')"
       assert_ne "" "$cre" "$ep: the runtime is stopped"
       assert_eq 1 "$(( ini < cre && cre < run && run < $(ip_first "$FAKE_LOG" '^container network create ') ))" "$ep: after the last default-network container and before dnsnet and the stack (lines $ini, $cre, $run)"
-      assert_match "^container run --rm --user 0 -v nice-dns-unbound-anchor:/mnt .*chown unbound:unbound /mnt" "$(cat "$FAKE_LOG")" "$ep: the anchor volume belongs to unbound"
-      assert_match "^container run --rm --user 0 -v nice-dns-pihole-lists:/mnt .*chown pihole:pihole /mnt" "$(cat "$FAKE_LOG")" "$ep: the lists volume belongs to pihole"
+      assert_match "^container run --rm --user 0 -v nice-dns-unbound-anchor:/mnt .*chown -R unbound:unbound /mnt" "$(cat "$FAKE_LOG")" "$ep: the anchor volume belongs to unbound"
+      assert_match "^container run --rm --user 0 -v nice-dns-pihole-lists:/mnt .*chown -R pihole:pihole /mnt" "$(cat "$FAKE_LOG")" "$ep: the lists volume belongs to pihole"
+    ) || exit 1
+  done
+}
+
+# The uid of Unbound's user is the image's: hardened-unbound v1.4.5 moved it
+# from 100 to 101, and its start refuses a volume another uid owns (BL-070).
+# The volume goes to the new image's user before it starts, and back to the
+# old image's when the install rolls back.
+t_the_anchor_volume_follows_the_image() {
+  local ep plat hand up saved n
+  for ep in install-deb install-mac; do
+    (
+      plat="$(ip_platform "$ep")"
+      if [ "$plat" = linux ]; then
+        hand='^podman run --rm --network none --user 0 -v nice-dns-unbound-anchor:/mnt --entrypoint /bin/busybox'
+        up='^(persistent-podman\.sh |systemctl --user start nice-dns-pod\.service)'
+        dt_world "$ep" resolved
+      else
+        hand='^container run --rm --user 0 -v nice-dns-unbound-anchor:/mnt --entrypoint /bin/busybox'
+        up='^container run -d --name unbound '
+        dt_world "$ep" fresh
+      fi
+      ip_install "$ep"
+      assert_rc 0 "$IP_RC" "$ep: first install: $IP_OUT"
+      : >"$FAKE_LOG"
+      printf 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n' >"$FAKE/git_head"
+      ip_install "$ep"
+      assert_rc 0 "$IP_RC" "$ep: reinstall: $IP_OUT"
+      assert_match "${hand#^} [^ ]*unbound:[0-9TZ]+-eeeeeeeeeeee sh -c .*chown -R unbound:unbound /mnt" "$(ip_lines "$FAKE_LOG" "$hand")" "$ep: the new image's user gets the volume"
+      assert_eq 1 "$(ip_lines "$FAKE_LOG" "$hand" | wc -l)" "$ep: once"
+      assert_eq 1 "$(( $(ip_last "$FAKE_LOG" "$hand") < $(ip_first "$FAKE_LOG" "$up") ))" "$ep: before the new stack starts"
+      : >"$FAKE_LOG"
+      printf 'dddddddddddddddddddddddddddddddddddddddd\n' >"$FAKE/git_head"
+      : >"$FAKE/never_ready"
+      ip_install "$ep"
+      assert_nonzero "$IP_RC" "$ep: the new stack does not answer"
+      n="$(ip_lines "$FAKE_LOG" "$hand" | wc -l)"
+      assert_eq 2 "$n" "$ep: to the new image's user, then back"
+      saved="$(ip_lines "$FAKE_LOG" "$hand" | tail -n 1)"
+      assert_match "unbound:pre-[0-9TZ]+-dddddddddddd sh -c" "$saved" "$ep: back to the user of the image that ran before"
+      if [ "$plat" = linux ]; then
+        assert_eq 1 "$(( $(ip_last "$FAKE_LOG" "$hand") < $(ip_last "$FAKE_LOG" "$up") ))" "$ep: before the earlier stack starts again"
+      else
+        assert_eq 1 "$(( $(ip_last "$FAKE_LOG" "$hand") < $(ip_last "$FAKE_LOG" '^container system stop$') ))" "$ep: before the runtime restart that heals dnsnet"
+      fi
+      # A failure before the volume changed hands gives nothing back.
+      : >"$FAKE_LOG"
+      printf 'cccccccccccccccccccccccccccccccccccccccc\n' >"$FAKE/git_head"
+      : >"$FAKE/pull_manifest_unknown"
+      ip_install "$ep"
+      assert_nonzero "$IP_RC" "$ep: an image cannot be fetched"
+      assert_eq "" "$(ip_lines "$FAKE_LOG" "$hand")" "$ep: the volume is not touched"
     ) || exit 1
   done
 }

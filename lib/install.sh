@@ -452,6 +452,11 @@ _nd_inst_pihole_credential_remove() {
 # image's directory, owner included; Apple's container creates a fresh
 # root-owned ext4 volume, so macOS creates them here and hands each to its
 # image's user.
+#
+# The uid of Unbound's user is the image's own and can move with it
+# (hardened-unbound v1.4.5: 100 to 101), and Unbound does not start on a
+# volume another uid owns. So each install hands the kept volume to the user of
+# the image it starts, and a rollback hands it back (BL-070).
 
 ND_INST_STATE_VOLUMES="nice-dns-unbound-anchor nice-dns-pihole-lists"
 
@@ -459,19 +464,48 @@ ND_INST_STATE_VOLUMES="nice-dns-unbound-anchor nice-dns-pihole-lists"
 # dnsnet; the builds used the default network just before), after the images
 # are activated.
 nd_install_macos_state_volumes() {
+  ND_INST_ANCHOR_MOVED=1
   _nd_inst_macos_volume nice-dns-unbound-anchor "unbound:$ND_INST_GEN" unbound &&
   _nd_inst_macos_volume nice-dns-pihole-lists "pi-hole:$ND_INST_GEN" pihole &&
   mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/nice-dns/tor-${ND_INST_VARIANT}"
 }
 
-# _nd_inst_macos_volume <volume> <image> <user>: the volume exists and its
-# root belongs to <user> of <image>, mode 0700. The images keep busybox but
-# not a chown applet.
+# nd_install_linux_state_volumes: in the interruption window, before the new
+# stack starts. A volume that does not exist yet is podman's to seed.
+nd_install_linux_state_volumes() {
+  podman volume exists nice-dns-unbound-anchor || return 0
+  ND_INST_ANCHOR_MOVED=1
+  _nd_inst_linux_volume nice-dns-unbound-anchor "localhost/unbound:$ND_INST_GEN" unbound
+}
+
+# _nd_inst_anchor_back: the rollback, with no container of the new stack left:
+# the volume goes back to the user of the image that ran before, when this
+# install moved it.
+_nd_inst_anchor_back() {
+  local saved
+  [ "${ND_INST_ANCHOR_MOVED:-0}" = 1 ] || return 0
+  saved="$(awk -F '\t' '$1 == "saved" && $2 ~ /(^|\/)unbound:latest$/ { print $3 }' "$ND_INST_MANIFEST")"
+  case "$saved" in ''|absent) return 0 ;; esac
+  "_nd_inst_${ND_INST_PLATFORM}_volume" nice-dns-unbound-anchor "$saved" unbound ||
+    echo "! Unbound of the previous deployment may not start: its volume nice-dns-unbound-anchor was not given back to it. Run 'nice-dns reinstall' to repair it." >&2
+}
+
+# _nd_inst_linux_volume <volume> <image> <user>: what the volume holds belongs
+# to <user> of <image>.
+_nd_inst_linux_volume() {
+  podman run --rm --network none --user 0 -v "$1:/mnt" --entrypoint /bin/busybox "$2" \
+    sh -c "busybox chown -R $3:$3 /mnt" >/dev/null \
+    || { _nd_inst_err "cannot hand the volume $1 to $3"; return 1; }
+}
+
+# _nd_inst_macos_volume <volume> <image> <user>: the volume exists, it and
+# what it holds belong to <user> of <image>, and its root is mode 0700. The
+# images keep busybox but not a chown applet.
 _nd_inst_macos_volume() {
   "$CONTAINER_BIN" volume create "$1" >/dev/null 2>&1 || "$CONTAINER_BIN" volume inspect "$1" >/dev/null 2>&1 \
     || { _nd_inst_err "cannot create the volume $1"; return 1; }
   "$CONTAINER_BIN" run --rm --user 0 -v "$1:/mnt" --entrypoint /bin/busybox "$2" \
-    sh -c "busybox chown $3:$3 /mnt && busybox chmod 700 /mnt" >/dev/null \
+    sh -c "busybox chown -R $3:$3 /mnt && busybox chmod 700 /mnt" >/dev/null \
     || { _nd_inst_err "cannot hand the volume $1 to $3"; return 1; }
 }
 
@@ -1293,6 +1327,7 @@ _nd_inst_rollback() {
   trap '' INT TERM HUP
   _nd_inst_manifest_row "$ND_INST_MANIFEST" status rolling-back
   if [ "$ND_INST_PLATFORM" = linux ]; then _nd_inst_linux_stop_new; else _nd_inst_macos_stop_new; fi
+  _nd_inst_anchor_back
   # macOS: the builds and the volume hand-over may have wedged dnsnet before
   # the failure, and only a runtime restart heals it. The start-container
   # agent that brings a previous stack back cannot see a wedge with no
@@ -2601,6 +2636,7 @@ nd_install_linux_activate() {
   nd_install_linux_stop_stack
   nd_install_linux_interrupt_prereqs
   nd_install_linux_activate_images
+  nd_install_linux_state_volumes
   nd_install_seed_route
   # Quadlets, the bridge selection, the pod start and the controller install
   # (whose own self-check must pass before it replaces anything).
