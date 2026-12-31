@@ -6,7 +6,7 @@ Behavior contracts for the nice-dns stack. Sub-plan 01, Task 1.1 of the
 - Contract sources: the approved design and architecture (ARCH-01 to ARCH-09)
   in the vault at `Portfolio/containers/nice-dns/plans/2026-09-19-stability-latency-security-*.md`.
 - Baseline source: this repository at commit
-  `57d605331c5e1ccb556d1e66b188fed9a34b6a5b`. Citations are `path:line` at that commit.
+  `a129c97c2118db49122b5aa7c7e54874d2866098`. Citations are `path:line` at that commit.
   The eight-cell baseline receipt measured b85bc9b. The document was first
   written against 337fb15; sub-plan 01 then landed product fixes (c8ecd70,
   fcc3f6c, fc5e6ec, b85bc9b), and the citations were re-derived. Sub-plan 02
@@ -1549,13 +1549,13 @@ Sources: ARCH-07, design "Bridge lifecycle".
   BRIDGEn to the proxy; the hardened one used to pass only BRIDGE1 and
   BRIDGE2.
 - Bridges mode (the 2026-11-05 bridges toggle). `nice-dns bridges
-  on|off|status` (nice-dns:773) writes the mode file by rename
-  (nice-dns:736-751) and refuses an install whose launcher does not pass
-  `TOR_BRIDGES` (nice-dns:800-803). A changed mode takes the controller's
-  lock (nice-dns:814) and runs nd_bridges_mode_change (nice-dns:824), which
+  on|off|status` (nice-dns:774) writes the mode file by rename
+  (nice-dns:737-752) and refuses an install whose launcher does not pass
+  `TOR_BRIDGES` (nice-dns:801-804). A changed mode takes the controller's
+  lock (nice-dns:815) and runs nd_bridges_mode_change (nice-dns:825), which
   checks the lock token, journals `mode-change` and restarts the service
   (lib/recovery.sh:1150-1156). `off` prints what the ISP sees first
-  (nice-dns:820). The consumers read the mode as data: nd_bridges_mode
+  (nice-dns:821). The consumers read the mode as data: nd_bridges_mode
   (lib/recovery.sh:1136); the Linux quadlets pass it in through
   `[Service] EnvironmentFile=-` and `PodmanArgs=--env TOR_BRIDGES`
   (deb/quadlet/tor-socat.container:26, deb/quadlet/tor-socat.container:42,
@@ -1685,14 +1685,14 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
   `stale future` (lib/status.sh:203); the admin row is the credential's path
   (lib/status.sh:277).
 - `nice-dns status` sources that library from the checkout or the kept source
-  and adds the install hint (nice-dns:620-729).
+  and adds the install hint (nice-dns:621-730).
 - The check is the only network call, bounded by `timeout 55`
   (nice-dns:531), and writes the cache by rename into an existing controller
   state directory only, for the recorded branch only (nice-dns:485-498,
   nice-dns:509-547). `update` refuses `--local`, installs nothing on
-  `unknown` (nice-dns:587), prints `already current` (nice-dns:597) and
+  `unknown` (nice-dns:587), prints `already current` (nice-dns:598) and
   otherwise runs cmd_reinstall from a clone of the checked branch, then checks
-  again (nice-dns:561-614).
+  again (nice-dns:561-615).
 - The Linux GUI re-reads the status every 5 s (gui/linux/src/window.rs:34,
   gui/linux/src/window.rs:1597) off the main loop (gui/linux/src/window.rs:1571),
   describes it without GTK (gui/linux/src/window.rs:160, the command found as
@@ -1709,7 +1709,7 @@ Sub-plan 3; docs/cli-contract.md is the contract the GUIs pin to.
   (gui/tui/src/main.rs:112, gui/tui/src/pty.rs:105), so sudo's prompt comes
   up in it. When its own terminal goes, the action runs to its end and a
   question gets the end of input (gui/tui/src/pty.rs:198,
-  gui/tui/src/pty.rs:46). `nice-dns ui` is nice-dns:696.
+  gui/tui/src/pty.rs:46). `nice-dns ui` is nice-dns:697.
 - The problem card's text is made at gui/core/src/problem.rs:57 for Linux
   and gui/mac/Sources/NiceDNSKit/Problem.swift:50 for macOS; a repair counts
   as under way for at most 900 s (gui/core/src/problem.rs:43). Both are
