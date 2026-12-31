@@ -132,6 +132,11 @@ img_has() { awk -v r="$1" '$1 == r { f = 1 } END { exit !f }' "$store"; }
 img_id() { awk -v r="$1" '$1 == r { print $2; exit }' "$store"; }
 img_add() { awk -v r="$1" '$1 != r' "$store" >"$store.t"; printf '%s %s\n' "$1" "$2" >>"$store.t"; mv "$store.t" "$store"; }
 img_del() { awk -v r="$1" '$1 != r' "$store" >"$store.t"; mv "$store.t" "$store"; }
+# The images Apple's runtime needs for itself, by its version ($FAKE/runtime,
+# macOS worlds only; BL-071): the builder's and the init image's.
+rt_builder() { echo "ghcr.io/apple/container-builder-shim/builder:0.$1.0"; }
+rt_vminit() { echo "ghcr.io/apple/containerization/vminit:0.$1.0"; }
+rt_props() { printf '\n[build]\ncpus = 2\nimage = "%s"\n\n[dns]\ndomain = "test"\n\n[vminit]\nimage = "%s"\n' "$(rt_builder "$1")" "$(rt_vminit "$1")"; }
 new_id() { n="$(cat "$FAKE/idseq" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" >"$FAKE/idseq"; printf '%064x\n' "$n"; }
 # build <args>: -t refs, --build-arg BASE_IMAGE=x must exist in the store.
 do_build() {
@@ -255,6 +260,18 @@ case "$me" in
     if [ -f "$FAKE/rt_down" ]; then
       case "$1 $2" in "system start") rm -f "$FAKE/rt_down" ;; "image "*) echo "Error: the container system is not running" >&2; exit 1 ;; esac
     fi
+    # What the runtime starts needs its own images; it would fetch a missing
+    # one through the host's DNS, which is the stopped stack then (BL-071).
+    if [ -f "$FAKE/runtime" ]; then
+      v="$(cat "$FAKE/runtime")"; need=""
+      case "$1 ${2:-}" in "run "*|"start "*) need="$(rt_vminit "$v")" ;; "build "*|"builder start") need="$(rt_vminit "$v") $(rt_builder "$v")" ;; esac
+      for r in $need; do img_has "$r" || { echo "Error: failed to fetch $r: HTTPClientError.connectTimeout" >&2; exit 1; }; done
+      case "$*" in
+        --version) echo "container CLI version 0.$v.0 (build: release, commit: unspeci)" ;;
+        # $FAKE/runtime_mute: a runtime that does not print its settings.
+        "system property list") [ ! -f "$FAKE/runtime_mute" ] || exit 1; rt_props "$v" ;;
+      esac
+    fi
     # A stop stops it, unless it ignores stops ($FAKE/rt_stop_noop), and its
     # status reads stopped while it is (BL-068).
     case "$1 ${2:-}" in
@@ -307,6 +324,18 @@ case "$me" in
     case "$1 $2" in
       "list --formula") grep -qx "$3" "$FAKE/brew_installed" 2>/dev/null || exit 1 ;;
       "outdated --formula") cat "$FAKE/brew_outdated" 2>/dev/null ;;
+      # The next version's package, whose own program names its images; with
+      # $FAKE/package_broken it is no archive.
+      "fetch --formula")
+        v=$(($(cat "$FAKE/runtime") + 1)); d="$FAKE/package"
+        mkdir -p "$d/container/0.$v.0/bin"
+        { echo '#!/bin/sh'; echo '[ "$*" = "system property list" ] || exit 2'; echo "cat <<'EOF'"; rt_props "$v"; echo EOF; } >"$d/container/0.$v.0/bin/container"
+        chmod 755 "$d/container/0.$v.0/bin/container"
+        if [ -f "$FAKE/package_broken" ]; then echo broken >"$FAKE/package.tar.gz"
+        else tar -czf "$FAKE/package.tar.gz" -C "$d" container; fi
+        rm -rf "${d:?}" ;;
+      "--cache --formula") echo "$FAKE/package.tar.gz" ;;
+      "upgrade --formula") [ "$3" != container ] || echo $(($(cat "$FAKE/runtime") + 1)) >"$FAKE/runtime" ;;
     esac
     exit 0 ;;
   curl)
@@ -686,6 +715,9 @@ ip_env() {
     IP_STATE="$IP_HOME/Library/Application Support/nice-dns-install"
     IP_UNAME=Darwin IP_ARCH=arm64
     ip_bridges "$IP_HOME/.config/nice-dns/bridges.env"
+    # The runtime at version 0.1.0, with the images it needs for itself.
+    echo 1 >"$FAKE/runtime"
+    printf '%s %064d\n' ghcr.io/apple/container-builder-shim/builder:0.1.0 1 ghcr.io/apple/containerization/vminit:0.1.0 2 >"$FAKE/images"
   fi
 }
 
