@@ -152,6 +152,11 @@ uh_choose() {
 }
 # uh_ended <seconds>: the action in the UI has ended.
 uh_ended() { uh_wait '^esc back|esc back   q quit' "$1" "end of the action"; }
+# uh_finished <screen file> <action>: the UI says it finished, exit 0.
+uh_finished() {
+  grep -qx "✓ $2: finished" "$1" && grep -q '^  finished (exit 0)' "$1" \
+    || fail "the UI does not say '$2: finished'; it says: $(grep -v '^ *$' "$1" | head -n 6)"
+}
 
 uh_report() {
   il_report "$1" "$2" || fail "lifecycle-report $1: $(tail -n 5 "$(il_dir "$1")/ops.log")"
@@ -234,11 +239,12 @@ uh_restart() {
   uh_choose 'Restart the stack'
   uh_ended 600
   uh_text >"$d/screen-restart.log"
+  uh_finished "$d/screen-restart.log" 'Restart the stack'
   uh_key Escape; uh_key Escape; uh_key q
   sleep 2; uh_dead || uh_fail "q did not leave the UI"
   assert_eq 0 "$(cat "$UH_RC")" "the UI exits 0"
   uh_assert_terminal "$a" restart
-  s1="$(uh_started "$a" after-restart)"
+  s1="$(uh_started "$a" after-restart)"; assert_ne "" "$s1" "the proxy's start time after the restart"
   assert_ne "$s0" "$s1" "the proxy restarted"
   uh_evidence "$a" restart uh-restart.tsv "proxy_restarted	yes" "ui_exit	0"
 }
@@ -261,6 +267,7 @@ uh_reinstall() {
   uh_wait 'Step 1 of 4' 60 "step 1"
   uh_ended 1800
   uh_text >"$d/screen-reinstall.log"
+  uh_finished "$d/screen-reinstall.log" 'Reinstall the stack'
   uh_key Escape; uh_key Escape; uh_key q
   uh_assert_terminal "$a" reinstall
   g1="$(uh_gen "$a" reinstall)"; assert_ne "$g0" "$g1" "a new generation"
@@ -293,7 +300,13 @@ uh_cut() {
     sleep 5
   done
   uh_assert_terminal "$a" cut
-  uh_evidence "$a" cut uh-cut.tsv "cut_in_step	3" "new_generation	yes"
+  # No screen outlives the cut: the program written anew, among an install's
+  # last steps, shows that it went on to its end.
+  g0="$(uh_kv "$d/ui-reinstall.tsv" tui_written)"; g1="$(uh_kv "$d/ui-cut.tsv" tui_written)"
+  assert_match '^[0-9]+$' "$g0" "when the reinstall before the cut wrote the program"
+  assert_match '^[0-9]+$' "$g1" "when the reinstall that was cut wrote it"
+  [ "$g1" -gt "$g0" ] || fail "the reinstall that was cut did not write nice-dns-tui (still from $g0)"
+  uh_evidence "$a" cut uh-cut.tsv "cut_in_step	3" "new_generation	yes" "program_rewritten	yes"
 }
 
 uh_choice() {
