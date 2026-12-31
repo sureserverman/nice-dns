@@ -37,6 +37,7 @@ integration	release-inputs	tests/integration/release-inputs.sh	local
 integration	installers-interaction	tests/integration/installers-interaction.sh	local
 integration	installers-persistence	tests/integration/installers-persistence.sh	local
 integration	install-steps	tests/integration/install-steps.sh	local
+integration	runtime-images	tests/integration/runtime-images.sh	local
 integration	nice-dns-cli	tests/integration/nice-dns-cli.sh	local
 integration	ui-choice	tests/integration/ui-choice.sh	local
 integration	deployment-security	tests/integration/deployment-security.sh	local

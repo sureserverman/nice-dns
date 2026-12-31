@@ -3157,6 +3157,71 @@ nd_install_macos_host_prereqs() {
   # First-time start prompts [Y/n] for the kata kernel download;
   # _nd_inst_mac_runtime feeds `yes` so the install is non-interactive.
   _nd_inst_mac_runtime start >/dev/null
+  nd_install_macos_runtime_images
+}
+
+# _nd_inst_mac_runtime_images <container program>: the images that version of
+# Apple's runtime needs for itself, one a line: the builder's ([build]) and
+# the init image every container starts with ([vminit]). Fails when it does
+# not name both.
+_nd_inst_mac_runtime_images() {
+  "$1" system property list 2>/dev/null | awk '
+    /^\[/ { s = $0 }
+    /^image = "[^"]*"$/ { split($0, q, "\""); img[s] = q[2] }
+    END {
+      b = img["[build]"]; v = img["[vminit]"]; ok = "^[a-z0-9][A-Za-z0-9.:_@/-]*$"
+      if (b !~ ok || v !~ ok) exit 1
+      print b; print v
+    }'
+}
+
+# _nd_inst_mac_package_images: the same for the `container` package Homebrew
+# has fetched, from its own program, unpacked alone and removed again.
+_nd_inst_mac_package_images() (
+  pkg="$(brew --cache --formula container 2>/dev/null)" && [ -f "$pkg" ] || exit 1
+  d="$(mktemp -d "${TMPDIR:-/tmp}/nice-dns-container.XXXXXXXX")" || exit 1
+  trap 'rm -rf "${d:?}"' EXIT
+  bin="$(tar -tzf "$pkg" 2>/dev/null | awk '$0 ~ "^container/[^/]+/bin/container$" && !b { b = $0 } END { print b }')"
+  [ -n "$bin" ] && tar -xzf "$pkg" -C "$d" "$bin" && _nd_inst_mac_runtime_images "$d/$bin"
+)
+
+# _nd_inst_mac_pull_runtime_images <names>: pulls each one the host lacks.
+# `image list` leaves the runtime's own images out; `image inspect` finds them.
+_nd_inst_mac_pull_runtime_images() {
+  local ref
+  for ref in $1; do
+    "$CONTAINER_BIN" image inspect "$ref" >/dev/null 2>&1 && continue
+    echo "▸ Fetching $ref, which the container runtime needs"
+    _nd_inst_retry_lookup "$CONTAINER_BIN" image pull "$ref" || { _nd_inst_err "could not fetch $ref"; return 1; }
+  done
+}
+
+# nd_install_macos_runtime_images: the runtime's own images, fetched while
+# DNS works. Once the stack is stopped nothing can fetch them, and neither
+# the new stack nor the rollback starts without them (BL-071). A pending
+# upgrade whose images cannot be had is put off; an image missing for the
+# installed runtime ends the install here, with nothing touched.
+nd_install_macos_runtime_images() {
+  local names v why=""
+  if [ "${ND_INST_CONTAINER_UPGRADE:-0}" = 1 ]; then
+    if ! names="$(_nd_inst_mac_package_images)"; then
+      why="its new package does not say which images it needs"
+    elif ! _nd_inst_mac_pull_runtime_images "$names"; then
+      why="the images its new version needs could not be fetched"
+    fi
+    if [ -n "$why" ]; then
+      ND_INST_CONTAINER_UPGRADE=0
+      v="$("$CONTAINER_BIN" --version 2>/dev/null | awk 'NR == 1 { print $4 }')" || v=""
+      echo "  ! container stays at ${v:-its version}: $why. The install goes on; the next one tries the upgrade again." >&2
+    fi
+  fi
+  if ! names="$(_nd_inst_mac_runtime_images "$CONTAINER_BIN")"; then
+    echo "  ! warning: the container runtime does not name the images it needs, so they were not checked." >&2
+    return 0
+  fi
+  _nd_inst_mac_pull_runtime_images "$names" && return 0
+  _nd_inst_err "the container runtime starts nothing without that image, so the install ends here. Nothing was changed; run it again once DNS answers."
+  return 1
 }
 
 # nd_install_macos_check_session: the runtime and the start-container agent
@@ -3247,6 +3312,7 @@ nd_install_macos_upgrade_runtime() {
   fi
   # From the bottle fetched in preparation; no update: host DNS is pinned to
   # the stopped stack here (fails closed), so nothing may need the network.
+  # The new runtime's own images are here too (nd_install_macos_runtime_images).
   HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --formula container
   _nd_inst_mac_runtime start >/dev/null
 }
