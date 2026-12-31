@@ -153,8 +153,8 @@ struct ConfirmSheet: View {
     private func buttons(go: String, enabled: Bool, cancel: String = "Cancel", action: @escaping () -> Void) -> some View {
         HStack {
             Spacer()
-            Button(cancel) { model.confirm = nil }.keyboardShortcut(.cancelAction)
-            Button(go) { model.confirm = nil; action() }.keyboardShortcut(.defaultAction).disabled(!enabled)
+            Button(cancel) { model.answered() }.keyboardShortcut(.cancelAction)
+            Button(go) { model.answered(); action() }.keyboardShortcut(.defaultAction).disabled(!enabled)
         }
     }
 }

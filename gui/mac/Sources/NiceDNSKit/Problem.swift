@@ -176,7 +176,7 @@ private func fault(_ s: Status) -> Problem? {
                        "New websites will not load until a route answers, but Pi-hole still answers names it remembers.",
                        fix: "restart", step: .resolver)
     }
-    if let v = s.controller.verdict, v.hasPrefix("FAIL"), Level.verdictNames("chain-resolves", v) {
+    if Level.failsTheChain(s.controller.verdict) {
         return Problem("Lookups get no answer",
                        "New websites will not load, though each part of nice-dns answers by itself.", fix: "restart")
     }

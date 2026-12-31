@@ -844,7 +844,7 @@ let journal = tweak(okStatus) {
                  Recent(epoch: 50, target: "weird", result: "ready"), Recent(epoch: 60, target: "unbound", result: "ready")]
 }
 check("restarts name the container, bridges the mode, anything else the raw target, at most five lines",
-      repairRows(journal, now: 100).map(\.text) == ["Restarted Unbound", "weird", "Bridges turned on", "Restarted Tor proxy", "Restarted Pi-hole"],
+      repairRows(journal, now: 100).map(\.text) == ["Restarted Unbound", "weird", "Bridges turned on", "Restarted Tor proxy (socat)", "Restarted Pi-hole"],
       "\(repairRows(journal, now: 100).map(\.text))")
 check("the same target moved again after ready is a line of its own", repairRows(journal, now: 100).count == 5)
 // The update row, Settings and the action bar.
@@ -924,6 +924,28 @@ do {
           b.checks.contains { $0.record.contains("healthy") && $0.reason.contains("generation") })
 }
 
+// A question stays in the window it was asked in, and ends with it.
+do {
+    var a = Asked<String>()
+    a.ask("switch?", in: .settings)
+    check("a question is shown only where it was asked", a.shown(in: .settings) == "switch?" && a.shown(in: .window) == nil)
+    a.close(.window)
+    check("closing the other window leaves it", a.shown(in: .settings) == "switch?")
+    a.close(.settings)
+    check("it does not outlive its window", a.question == nil)
+    a.ask("uninstall?", in: .window)
+    a.end()
+    check("an action that starts ends it", a.question == nil && a.shown(in: .window) == nil)
+}
+
+// As gui/core/src/level.rs: an INDETERMINATE verdict is no known failure.
+let unclearChain = tweak(okStatus) { s in
+    s.controller.verdict = "INDETERMINATE [chain-resolves]"
+    for n in s.obs.map(\.name) where n.hasPrefix("route:") && n != "route:cloudflare-legacy" { setVerdict(&s, n, "unhealthy") }
+}
+check("an unclear chain check is not down", Level.shown(unclearChain) == .attention && pageBody(unclearChain, now: nowFresh).card?.down == false
+      && Level.shown(tweak(okStatus) { $0.controller.verdict = "FAIL [chain-resolves]" }) == .down)
+
 // The panel says what the window says, for every fixture and every problem.
 do {
     var said = 0
@@ -956,7 +978,7 @@ do {
           bar.contains("guard model.busy else { return .terminateNow }") && bar.contains("model.quitAsked = Date()")
           && bar.contains("return .terminateCancel") && bar.contains("bundleWatch.tick(programExists: exists, busy: self.model.busy)"))
     check("a failed action opens the window, a question already does (D4)",
-          bar.contains("model.$failureCount") && bar.contains("model.$confirm"))
+          bar.contains("model.$failureCount") && bar.contains("model.$asked"))
     check("the panel draws the window's card and takes its words from the kit",
           panel.contains("let p = model.panel") && model.contains("return panelBody(v, now: now)")
           && panel.contains("ProblemCardView(model: model, card: c)") && !panel.contains("model.hero"))

@@ -38,9 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             .store(in: &watch)
         // A question asked from the panel needs the window to be asked in;
         // one from Settings is asked there.
-        model.$confirm
+        model.$asked
             .receive(on: RunLoop.main)
-            .sink { [weak self] c in if c != nil, self?.model.confirmIn == .window { self?.openWindow() } }
+            .sink { [weak self] a in if a.shown(in: .window) != nil { self?.openWindow() } }
             .store(in: &watch)
         // D4: an action started from the panel opens the window only when it
         // needs a question (above) or fails; the failed bar and its output are there.
@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         // Nothing to set once nothing is installed.
         model.$page
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in if self?.model.installed == false { self?.settings?.orderOut(nil) } }
+            .sink { [weak self] _ in if self?.model.installed == false { self?.hideSettings() } }
             .store(in: &watch)
         drawGlyph()
         // An accessory app has no main menu to carry key equivalents: ⌘, opens
@@ -160,11 +160,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func leaveSettings() {
-        guard let s = settings, s.isVisible else { return }
-        // The question it asked may still be sliding away.
+        if hideSettings() { openWindow() }
+    }
+
+    /// Whether it was open. A question asked in it goes with it.
+    @discardableResult private func hideSettings() -> Bool {
+        guard let s = settings, s.isVisible else { return false }
+        model.close(.settings)
+        // Its sheet may still be sliding away.
         if let q = s.attachedSheet { s.endSheet(q) }
         s.orderOut(nil)
-        openWindow()
+        return true
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

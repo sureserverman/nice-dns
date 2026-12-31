@@ -60,6 +60,36 @@ public func ago(_ epoch: UInt64, now: UInt64) -> String {
     }
 }
 
+/// The window a question is asked in: the one it came from.
+public enum Surface {
+    case window, settings
+}
+
+/// The question asked before an action runs, and the window it is asked in.
+/// The two change together, so a question never moves to the other window.
+public struct Asked<Question> {
+    public private(set) var question: Question?
+    private var surface = Surface.window
+
+    public init() {}
+
+    public mutating func ask(_ q: Question, in s: Surface) {
+        question = q
+        surface = s
+    }
+
+    /// Answered, dismissed, or overtaken by an action that started.
+    public mutating func end() { question = nil }
+
+    /// The window it was asked in is gone.
+    public mutating func close(_ s: Surface) {
+        if surface == s { question = nil }
+    }
+
+    /// The question `s` shows.
+    public func shown(in s: Surface) -> Question? { surface == s ? question : nil }
+}
+
 /// What the menu-bar panel says of a status: the window's headline and its
 /// problem card.
 public struct PanelBody: Equatable {

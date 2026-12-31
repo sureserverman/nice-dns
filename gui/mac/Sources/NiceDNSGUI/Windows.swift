@@ -40,12 +40,15 @@ struct GearButton: View {
     let action: () -> Void
 
     var body: some View {
-        if model.installed {
-            Button(action: action) { Image(systemName: "gearshape").font(.system(size: 15)) }
-                .buttonStyle(.borderless)
-                .frame(width: 44, height: 28)
-                .help("Settings (⌘,)")
-                .accessibilityLabel("Settings")
+        // The place is kept while the gear is away, so that it can come back.
+        ZStack {
+            if model.installed {
+                Button(action: action) { Image(systemName: "gearshape").font(.system(size: 15)) }
+                    .buttonStyle(.borderless)
+                    .help("Settings (⌘,)")
+                    .accessibilityLabel("Settings")
+            }
         }
+        .frame(width: 44, height: 28)
     }
 }

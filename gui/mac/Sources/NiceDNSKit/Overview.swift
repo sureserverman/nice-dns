@@ -361,7 +361,6 @@ public func repairRows(_ s: Status, now: UInt64) -> [RepairRow] {
 /// The friendly name of a container or service the journal says was restarted.
 func restartedName(_ target: String) -> String? {
     let id = target.hasPrefix("container:") ? String(target.dropFirst("container:".count)) : target
-    if id.hasPrefix("tor-") && Checks.info("container:\(id)") != nil { return "Tor proxy" }
     if let i = Checks.info("container:\(id)") { return i.name }
     if id == "tor" || id == "proxy" { return "Tor proxy" }
     return nil

@@ -14,11 +14,6 @@ enum Page: Equatable {
     case missing(String)
 }
 
-/// The window a question is asked in: the one it came from.
-enum Surface {
-    case window, settings
-}
-
 /// A question asked before an action runs.
 enum Confirm: Equatable, Identifiable {
     case uninstall
@@ -89,13 +84,11 @@ final class AppModel: ObservableObject {
     /// The parts of the page the person opened or closed, while the app runs.
     @Published var open: [String: Bool] = [:]
     /// A switch question answered Not now or dismissed puts its selector back.
-    @Published var confirm: Confirm? {
+    @Published private(set) var asked = Asked<Confirm>() {
         didSet {
-            if confirm == nil, case .switchTo? = oldValue { switches.dismiss() }
+            if case .switchTo? = oldValue.question, asked.question != oldValue.question { switches.dismiss() }
         }
     }
-    /// Where `confirm` is asked; set before it.
-    private(set) var confirmIn = Surface.window
     /// A toast, for what has no output: "Another action is running", "Could not open {url}".
     @Published var notice: String?
     /// A path the toast offers to copy.
@@ -200,6 +193,8 @@ final class AppModel: ObservableObject {
     /// Show the page of a status read; a new problem opens its step of the path.
     func show(_ p: Page) {
         page = p
+        // A read that failed says nothing of the problem.
+        guard status != nil else { return }
         let new = status.flatMap { problem($0, now: now)?.step }
         let next = openStep(step, was: problemStep, is: new)
         problemStep = new
@@ -272,24 +267,29 @@ final class AppModel: ObservableObject {
                 return say("The status does not say which \(p.selector.title) is installed")
             }
             guard p.choice != installed else { return }
-            confirmIn = surface
+            asked.ask(.switchTo(id), in: surface)
             switches.ask(id)
-            confirm = .switchTo(id)
             return
         }
-        confirmIn = surface
         switch id {
-        case Placement.uninstall: confirm = .uninstall
-        case Placement.reinstall: confirm = defaultChoices().map(Confirm.reinstall) ?? .reinstallKeep
-        case Placement.update: confirm = .update(status?.update.remoteCommit)
+        case Placement.uninstall: asked.ask(.uninstall, in: surface)
+        case Placement.reinstall: asked.ask(defaultChoices().map(Confirm.reinstall) ?? .reinstallKeep, in: surface)
+        case Placement.update: asked.ask(.update(status?.update.remoteCommit), in: surface)
         default: run(id)
         }
     }
 
     /// The question `surface` asks now, for its sheet.
     func question(in surface: Surface) -> Binding<Confirm?> {
-        Binding(get: { self.confirmIn == surface ? self.confirm : nil },
-                set: { c in if c == nil && self.confirmIn == surface { self.confirm = nil } })
+        Binding(get: { self.asked.shown(in: surface) }, set: { q in if q == nil { self.close(surface) } })
+    }
+
+    /// The question is answered.
+    func answered() { asked.end() }
+
+    /// `surface` is gone, and the question asked in it.
+    func close(_ surface: Surface) {
+        if asked.shown(in: surface) != nil { asked.close(surface) }
     }
 
     /// The reinstall dialog's choices, from the status; nil when it does not
@@ -335,6 +335,8 @@ final class AppModel: ObservableObject {
         noticeToken += 1
         notice = nil
         noticeCopy = nil
+        // A question still open is about a stack this action may change.
+        if asked.question != nil { asked.end() }
         switch id {
         // A read still due from the last action must not undo this switch.
         case Placement.bridgesOn: bridgesPending = true; clearPendingOnRead = false
@@ -407,8 +409,7 @@ final class AppModel: ObservableObject {
         refresh()
         if r.id == Placement.updateCheck, case .exit(.code(10))? = r.end {
             let found = r.paneLines.last(where: { $0.hasPrefix("available ") }).map { String($0.dropFirst("available ".count)) }
-            confirmIn = .window
-            confirm = .update(found ?? status?.update.remoteCommit)
+            asked.ask(.update(found ?? status?.update.remoteCommit), in: .window)
         }
     }
 

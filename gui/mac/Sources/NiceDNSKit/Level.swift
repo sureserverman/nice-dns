@@ -34,7 +34,7 @@ public enum Level: String, CaseIterable, Equatable {
         let routes = s.obs.filter { $0.name.hasPrefix("route:") }
         let everyRouteDown = !routes.isEmpty && routes.allSatisfy { $0.verdict == "unhealthy" }
         if s.obs.contains(where: { Checks.state(of: $0) == .down })
-            || verdictNames("chain-resolves", s.controller.verdict) || everyRouteDown {
+            || failsTheChain(s.controller.verdict) || everyRouteDown {
             return .down
         }
         let verdict = s.controller.verdict ?? "unknown"
@@ -60,6 +60,12 @@ public enum Level: String, CaseIterable, Equatable {
 
     /// The results shown are from before now, so nothing is drawn as working.
     public var oldResults: Bool { [.held, .waiting, .stale].contains(self) }
+
+    /// `FAIL [chain-resolves]`: the chain itself did not answer. An
+    /// INDETERMINATE verdict is no known failure.
+    static func failsTheChain(_ verdict: String?) -> Bool {
+        verdict?.hasPrefix("FAIL") == true && verdictNames("chain-resolves", verdict)
+    }
 
     /// Whether `name` is in the bracketed names of a `FAIL [a b]` or
     /// `INDETERMINATE [a b]` verdict (the part after ` indeterminate=(` does not count).
