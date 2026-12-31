@@ -94,14 +94,19 @@ uh_tmux() { tmux -L "nd-uh-$RUN_ID" -f /dev/null "$@"; }
 uh_text() { uh_tmux capture-pane -p -t uh; }
 # uh_open <alias> <mode>: the target's terminal in an 80x24 pane.
 uh_open() {
-  UH_LOG="$(il_dir "$1")/pane-$2.log"
+  UH_LOG="$(il_dir "$1")/pane-$2.log" UH_RC="$(il_dir "$1")/pane.rc"
+  rm -f "$UH_RC"
   uh_tmux kill-server 2>/dev/null
   trap 'uh_tmux kill-server 2>/dev/null' EXIT
   uh_tmux new-session -d -s uh -x 80 -y 24 "sleep 86400" \; set -g remain-on-exit on \; set -g history-limit 50000 || fail "tmux"
   uh_tmux respawn-pane -k -t uh -e "ARTIFACT_DIR=$ARTIFACT_DIR" -e "RUN_ID=$RUN_ID" \
-    "bash '$IL_TG' ui-session '$1' --targets '$NICE_DNS_OPT_TARGETS' --mode '$2'" || fail "tmux respawn-pane"
+    "bash '$IL_TG' ui-session '$1' --targets '$NICE_DNS_OPT_TARGETS' --mode '$2'; echo \$? >'$UH_RC'" || fail "tmux respawn-pane"
 }
-uh_dead() { [ "$(uh_tmux list-panes -t uh -F '#{pane_dead}' 2>/dev/null)" != 0 ]; }
+# The pane writes the session's exit itself: tmux says a pane is dead before
+# it knows its status (rehearsal, 2026-12-31).
+uh_dead() { [ -s "$UH_RC" ]; }
+# uh_ssh_pid <pid>: the ssh client below it (the pane's shell, target.sh, ssh).
+uh_ssh_pid() { local c; pgrep -P "$1" -x ssh || for c in $(pgrep -P "$1"); do uh_ssh_pid "$c"; done; }
 uh_fail() { uh_tmux capture-pane -p -S - -t uh >"$UH_LOG" 2>/dev/null; fail "$1; the pane says: $(uh_text | grep -v '^ *$' | tail -n 6)"; }
 # uh_wait <ERE> <seconds> <what>: until the pane shows it.
 uh_wait() {
@@ -127,7 +132,7 @@ uh_command() {
   uh_sudo
   end=$((SECONDS + 1800))
   while ! uh_dead; do [ "$SECONDS" -lt "$end" ] || uh_fail "$2 did not end within 1800 s"; sleep 2; done
-  rc="$(uh_tmux list-panes -t uh -F '#{pane_dead_status}')"
+  rc="$(cat "$UH_RC")"
   uh_tmux capture-pane -p -S - -t uh >"$UH_LOG"
   uh_tmux kill-server
   assert_eq 0 "$rc" "$2 exits 0: $(grep -v '^ *$' "$UH_LOG" | tail -n 8)"
@@ -231,7 +236,7 @@ uh_restart() {
   uh_text >"$d/screen-restart.log"
   uh_key Escape; uh_key Escape; uh_key q
   sleep 2; uh_dead || uh_fail "q did not leave the UI"
-  assert_eq 0 "$(uh_tmux list-panes -t uh -F '#{pane_dead_status}')" "the UI exits 0"
+  assert_eq 0 "$(cat "$UH_RC")" "the UI exits 0"
   uh_assert_terminal "$a" restart
   s1="$(uh_started "$a" after-restart)"
   assert_ne "$s0" "$s1" "the proxy restarted"
@@ -270,7 +275,7 @@ uh_cut() {
   uh_ui_reinstall "$a"
   uh_wait 'Step 3 of 4' 1800 "step 3"
   uh_text >"$d/screen-cut.log"
-  p="$(pgrep -P "$(uh_tmux list-panes -t uh -F '#{pane_pid}')" -x ssh)"
+  p="$(uh_ssh_pid "$(uh_tmux list-panes -t uh -F '#{pane_pid}')")"
   assert_match '^[0-9]+$' "$p" "one ssh client under the pane"
   kill -9 "$p"
   end=$((SECONDS + 900))
