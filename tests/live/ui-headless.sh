@@ -357,7 +357,7 @@ uh_receipt() {
           sort | paste -sd, -)"
     done
     printf 'product\tnice-dns\t%s\n' "$(git -C "$NICE_DNS_ROOT" rev-parse HEAD)"
-    printf 'limit\tno-person-typed\t-\tscope=terminal-ui-plan\ttmux sent the keys and the password; the cut killed the ssh client, so the server saw the connection close\n'
+    printf 'limit\tno-person-typed\t-\tscope=sub-plan-2\ttmux sent the keys and the password; the cut killed the ssh client, so the server saw the connection close\n'
   } >"$r"
   for d in "$ARTIFACT_DIR"/ui-headless/*/; do
     d="${d%/}"; [ -f "$d/cell.tsv" ] || continue
