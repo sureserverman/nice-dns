@@ -114,8 +114,13 @@ fn run(terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
             continue;
         }
         if let Event::Key(k) = event::read()? {
-            if k.kind != KeyEventKind::Release && a.key(k) == Effect::Quit {
-                return Ok(());
+            if k.kind == KeyEventKind::Release {
+                continue;
+            }
+            match a.key(k) {
+                Effect::Quit => return Ok(()),
+                // Task 1.3 runs it.
+                Effect::Run(_) | Effect::None => {}
             }
         }
     }

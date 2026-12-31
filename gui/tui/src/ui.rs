@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::{Frame, Terminal};
 
-use crate::app::{fix_key, App, Item, Page, Row, MIN};
+use crate::app::{fix_key, App, Item, Page, Row, Screen, MIN};
 
 /// The columns of a row's value.
 const VALUE: usize = 22;
@@ -24,9 +24,7 @@ pub fn text(app: &App, width: u16, height: u16) -> Vec<String> {
     let mut t = Terminal::new(TestBackend::new(width, height)).expect("a test backend never fails");
     t.draw(|f| draw(f, app)).expect("a test backend never fails");
     let b = t.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| b[(x, y)].symbol()).collect::<String>().trim_end().to_string())
-        .collect()
+    (0..height).map(|y| (0..width).map(|x| b[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect()
 }
 
 /// `s` in lines of at most `width` characters, broken at spaces; a longer
@@ -58,6 +56,18 @@ fn wrap(s: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// The keys that work everywhere but in a question.
+const HELP: [(&str, &str); 8] = [
+    ("↑ ↓", "move (also k and j)"),
+    ("enter", "open or run the selected row"),
+    ("esc", "go back"),
+    ("r", "run checks now"),
+    ("s", "settings"),
+    ("l", "output of the last action"),
+    ("?", "this list"),
+    ("q", "quit"),
+];
+
 struct Pen {
     color: bool,
     width: usize,
@@ -71,12 +81,20 @@ impl Pen {
             Tint::Down => Color::Red,
             Tint::Neutral => return Style::new(),
         };
-        if self.color { Style::new().fg(c) } else { Style::new() }
+        if self.color {
+            Style::new().fg(c)
+        } else {
+            Style::new()
+        }
     }
 
     fn key(&self) -> Style {
         let s = Style::new().add_modifier(Modifier::BOLD);
-        if self.color { s.fg(Color::Cyan) } else { s }
+        if self.color {
+            s.fg(Color::Cyan)
+        } else {
+            s
+        }
     }
 
     fn rule(&self) -> Line<'static> {
@@ -96,6 +114,10 @@ impl Pen {
         Line::styled(format!("{} {s}", sign(t)), self.tint(t).add_modifier(Modifier::BOLD))
     }
 
+    fn headline_plain(&self, s: &str) -> Line<'static> {
+        Line::styled(s.to_string(), Style::new().add_modifier(Modifier::BOLD))
+    }
+
     /// The keys at the bottom: a key, then what it does.
     fn keys(&self, keys: &[(String, &str)]) -> Line<'static> {
         let mut spans = Vec::new();
@@ -113,7 +135,11 @@ impl Pen {
         let name_w = self.width.saturating_sub(VALUE + 6);
         let pad = |s: &str, w: usize| {
             let n = s.chars().count();
-            if n > w { s.chars().take(w.saturating_sub(1)).chain(['…']).collect::<String>() } else { format!("{s}{}", " ".repeat(w - n)) }
+            if n > w {
+                s.chars().take(w.saturating_sub(1)).chain(['…']).collect::<String>()
+            } else {
+                format!("{s}{}", " ".repeat(w - n))
+            }
         };
         let base = if selected { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         let tint = self.tint(r.tint);
@@ -194,7 +220,11 @@ fn status_top(pen: &Pen, app: &App, s: &Status, level: Level) -> Vec<Line<'stati
             (None, Some("health-run")) => "For a fresh result",
             (None, _) => "To fix it",
         };
-        out.push(Line::from(vec![Span::raw(format!("  {lead}, press ")), Span::styled(k.to_string(), pen.key()), Span::raw(format!(" {what}."))]));
+        out.push(Line::from(vec![
+            Span::raw(format!("  {lead}, press ")),
+            Span::styled(k.to_string(), pen.key()),
+            Span::raw(format!(" {what}.")),
+        ]));
     }
     out
 }
@@ -275,25 +305,96 @@ fn lines(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
     let mut out = vec![Line::from(head), pen.rule(), Line::raw("")];
     let mut keys: Vec<(String, &str)> = Vec::new();
     let mut key = |k: &str, what: &'static str| keys.push((k.into(), what));
-    match (app.status(), app.level()) {
-        (Some(s), Some(level)) => {
-            out.extend(status_top(&pen, app, s, level));
-            match app.problem().and_then(|p| p.fix).and_then(fix_key).filter(|f| f.0 != 'r') {
-                Some((k, what, _)) => key(&k.to_string(), what),
-                None => key("↑↓", "move"),
+    let modal = app.ask.is_some() || app.told_text().is_some();
+    if let Some(q) = &app.ask {
+        out.push(pen.headline_plain(&q.title));
+        out.push(Line::raw(""));
+        out.extend(pen.para(&q.body));
+        out.push(Line::raw(""));
+        match &q.typed {
+            Some(t) => {
+                out.push(Line::from(vec![Span::raw("  Type uninstall to go ahead: "), Span::styled(format!("{t}_"), pen.key())]));
+                key("enter", "uninstall");
+                key("esc", "cancel");
             }
-            key("enter", "open");
-            key("r", "run checks");
-            key("s", "settings");
-            key("l", "log");
+            None => {
+                key("y", "yes");
+                key("n", "not now");
+            }
         }
-        _ => out.extend(plain_top(&pen, &app.page)),
+    } else if let Some((title, body)) = app.told_text() {
+        out.push(pen.headline_plain(title));
+        for b in body {
+            out.push(Line::raw(""));
+            out.extend(pen.para(&b));
+        }
+        key("esc", "back");
+    } else {
+        match (app.screen, app.status(), app.level()) {
+            (Screen::Help, ..) => {
+                out.push(pen.headline_plain("Keys"));
+                out.push(Line::raw(""));
+                for (k, what) in HELP {
+                    out.push(Line::from(vec![Span::raw("  "), Span::styled(format!("{k:<8}"), pen.key()), Span::raw(what)]));
+                }
+                if let Some((k, _, what)) = app.problem().and_then(|p| p.fix).and_then(fix_key).filter(|f| f.0 != 'r') {
+                    out.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(format!("{k:<8}"), pen.key()),
+                        Span::raw(what.trim_start_matches("to ")),
+                    ]));
+                }
+                key("esc", "back");
+            }
+            (Screen::Log, ..) => {
+                out.push(pen.headline_plain("Output of the last action"));
+                out.push(Line::raw(""));
+                out.extend(pen.para("Nothing has run yet. What an action prints appears here."));
+                key("esc", "back");
+            }
+            (Screen::Checks, Some(s), _) => {
+                out.push(pen.headline_plain(&level::checks_title(s)));
+                out.extend(pen.para(&level::checks_subtitle(s, app.now)));
+                key("↑↓", "move");
+                key("enter", "choose");
+                key("r", "run checks");
+                key("esc", "back");
+            }
+            (Screen::Settings, Some(_), _) => {
+                out.push(pen.headline_plain("Settings"));
+                key("↑↓", "move");
+                key("enter", "choose");
+                key("esc", "back");
+            }
+            (_, Some(s), Some(level)) => {
+                out.extend(status_top(&pen, app, s, level));
+                let fix = app.problem().and_then(|p| p.fix).and_then(fix_key).filter(|f| f.0 != 'r');
+                match fix {
+                    Some((k, what, _)) => key(&k.to_string(), what),
+                    None => key("↑↓", "move"),
+                }
+                key("enter", "open");
+                key("r", "run checks");
+                key("s", "settings");
+                // The card's key takes its place; `?` still lists it.
+                if fix.is_none() {
+                    key("l", "log");
+                }
+                key("?", "keys");
+            }
+            _ => {
+                out.extend(plain_top(&pen, &app.page));
+                if !app.items().is_empty() {
+                    key("enter", "install");
+                }
+            }
+        }
+        key("q", "quit");
     }
-    key("q", "quit");
     out.push(Line::raw(""));
     out.truncate(h - 2);
     let room = h - 2 - out.len();
-    let (rows, below) = list(&pen, app, room);
+    let (rows, below) = if modal { (Vec::new(), 0) } else { list(&pen, app, room) };
     out.extend(rows);
     out.resize(h - 2, Line::raw(""));
     out.push(if below > 0 {

@@ -2,9 +2,11 @@
 //! terminal calls, so the tests drive it as a person would.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use nice_dns_core::level::{self, Level, Severity, Tint};
+use nice_dns_core::actions;
+use nice_dns_core::level::{self, GroupKind, Level, Severity, Tint};
 use nice_dns_core::model::{Status, View};
 use nice_dns_core::problem::{self, Problem};
+use nice_dns_core::words::{self, Selector};
 
 /// The size every screen is made for; a smaller terminal gets only a message.
 pub const MIN: (u16, u16) = (80, 24);
@@ -20,7 +22,40 @@ pub enum Page {
     Read(View),
 }
 
-/// One line of a list. Only a row with a target can be selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Status,
+    Checks,
+    Settings,
+    /// The output of the last action.
+    Log,
+    Help,
+}
+
+/// What enter does on a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// The checks, at this group.
+    Checks(GroupKind),
+    /// A row of `gui/share/actions.tsv`.
+    Act(&'static str),
+    Nothing,
+}
+
+/// A question that must be answered before an action runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub id: &'static str,
+    pub title: String,
+    pub body: String,
+    /// What was typed so far, for the one action that wants its name typed.
+    pub typed: Option<String>,
+}
+
+/// The word that must be typed to uninstall.
+const TYPED: &str = "uninstall";
+
+/// One line of a list. Only a row can be selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Heading(String),
@@ -37,6 +72,11 @@ pub struct Row {
     pub name: String,
     pub value: String,
     pub tint: Tint,
+    pub target: Target,
+}
+
+fn row(name: &str, value: impl Into<String>, target: Target) -> Item {
+    Item::Row(Row { sign: None, name: name.into(), value: value.into(), tint: Tint::Neutral, target })
 }
 
 /// What the caller has to do after a key.
@@ -44,14 +84,23 @@ pub struct Row {
 pub enum Effect {
     None,
     Quit,
+    /// Run this row of `gui/share/actions.tsv`; every question was answered.
+    Run(&'static str),
 }
 
 #[derive(Debug)]
 pub struct App {
     pub now: u64,
     pub page: Page,
+    pub screen: Screen,
     /// Which of the list's rows is selected.
     pub cursor: usize,
+    /// The row selected on the status screen, while another one is open.
+    home: usize,
+    pub ask: Option<Ask>,
+    /// The action that runs nothing here and says something instead:
+    /// `open-admin` or `show-password-path`.
+    pub told: Option<&'static str>,
     /// `NO_COLOR` is not set. Signs and words say the same without it.
     pub color: bool,
 }
@@ -79,7 +128,7 @@ pub fn severity_tint(s: Severity) -> Tint {
 
 impl App {
     pub fn new(now: u64) -> App {
-        App { now, page: Page::Loading, cursor: 0, color: true }
+        App { now, page: Page::Loading, screen: Screen::Status, cursor: 0, home: 0, ask: None, told: None, color: true }
     }
 
     pub fn set_view(&mut self, v: View) {
@@ -110,7 +159,13 @@ impl App {
     }
 
     pub fn items(&self) -> Vec<Item> {
-        self.status().map(|s| self.status_items(s)).unwrap_or_default()
+        match (self.screen, &self.page, self.status()) {
+            (Screen::Status, _, Some(s)) => self.status_items(s),
+            (Screen::Status, Page::Read(View::NotInstalled { .. }), _) => vec![row("Install nice-dns", "", Target::Act("install"))],
+            (Screen::Checks, _, Some(s)) => checks_items(s),
+            (Screen::Settings, _, Some(s)) => self.settings_items(s),
+            _ => Vec::new(),
+        }
     }
 
     /// How many rows of the list can be selected.
@@ -130,7 +185,13 @@ impl App {
                     (false, _) => "unclear",
                 };
                 let tint = severity_tint(c.severity);
-                out.push(Item::Row(Row { sign: Some(tint), name: c.name.clone(), value: value.into(), tint }));
+                out.push(Item::Row(Row {
+                    sign: Some(tint),
+                    name: c.name.clone(),
+                    value: value.into(),
+                    tint,
+                    target: Target::Checks(group_of(s, &c.id)),
+                }));
                 out.push(Item::Detail(c.reason.clone()));
             }
         }
@@ -140,35 +201,256 @@ impl App {
         }
         for g in groups {
             let tint = severity_tint(g.worst);
-            out.push(Item::Row(Row { sign: Some(tint), name: g.title.into(), value: g.summary, tint }));
+            out.push(Item::Row(Row { sign: Some(tint), name: g.title.into(), value: g.summary, tint, target: Target::Checks(g.kind) }));
         }
         for u in &s.unreadable {
             out.push(Item::Detail(format!("Could not read {}: {}", u.group, u.reason)));
         }
         out.push(Item::Blank);
         out.push(Item::Heading("Controls".into()));
-        let control = |name: &str, value: String| Item::Row(Row { sign: None, name: name.into(), value, tint: Tint::Neutral });
         let unknown = || "unknown".to_string();
-        out.push(control("Tor bridges", s.bridges.mode.clone().unwrap_or_else(unknown)));
-        let auto = match s.controller.schedule.as_deref() {
-            Some("loaded") => "on".into(),
-            Some("stopped") => "off".into(),
-            _ => unknown(),
+        let (bridges, to) = match s.bridges.mode.as_deref() {
+            Some("on") => ("on".into(), Target::Act("bridges-off")),
+            Some("off") => ("off".into(), Target::Act("bridges-on")),
+            _ => (unknown(), Target::Nothing),
         };
-        out.push(control("Check and repair automatically", auto));
+        out.push(row("Tor bridges", bridges, to));
+        let (auto, to) = match s.controller.schedule.as_deref() {
+            Some("loaded") => ("on".into(), Target::Act("health-stop")),
+            Some("stopped") => ("off".into(), Target::Act("health-start")),
+            _ => (unknown(), Target::Nothing),
+        };
+        out.push(row("Check and repair automatically", auto, to));
         let url = s.admin.url.as_deref().map_or_else(unknown, |u| u.split_once("://").map_or(u, |(_, r)| r).to_string());
-        out.push(control("Pi-hole admin", url));
+        out.push(row("Pi-hole admin", url, Target::Act("open-admin")));
         out
     }
 
+    fn settings_items(&self, s: &Status) -> Vec<Item> {
+        let choice = |sel: Selector| {
+            // The other choice than the installed one; unknown offers none.
+            let (value, to) = match sel.installed {
+                Some(i) => (sel.choices[i], Target::Act(sel.actions[1 - i])),
+                None => ("unknown", Target::Nothing),
+            };
+            [row(sel.title, value, to), Item::Detail(sel.subtitle.into())]
+        };
+        let mut out = vec![Item::Heading("What runs".into())];
+        out.extend(choice(words::selector(words::PROXY, &s.install.variant)));
+        out.extend(choice(words::selector(words::PIHOLE, &s.install.pihole)));
+        out.extend([Item::Blank, Item::Heading("Version".into())]);
+        let u = level::update_row(s, self.now);
+        let available = u.button == "update";
+        if available {
+            out.push(row("Install the different version", "", Target::Act("update")));
+        }
+        out.push(row("Check for an update", if available { "" } else { u.title }, Target::Act("update-check")));
+        // DEC-023: a different version, which need not be a newer one.
+        let lead = if available { "A different version is available. " } else { "" };
+        let auto = if s.update.auto.as_deref() == Some("stopped") || u.subtitle.contains("twice a day") {
+            ""
+        } else {
+            " nice-dns checks twice a day."
+        };
+        out.push(Item::Detail(format!("{lead}{}{auto}", u.subtitle).trim().into()));
+        out.extend([Item::Blank, Item::Heading("This install".into())]);
+        for id in ["restart", "reinstall", "show-password-path", "uninstall"] {
+            out.push(row(actions::lookup(id).map_or(id, |a| a.label), "", Target::Act(id)));
+        }
+        out
+    }
+
+    fn open(&mut self, to: Screen) {
+        if self.screen == Screen::Status {
+            self.home = self.cursor;
+        }
+        self.screen = to;
+        self.cursor = 0;
+    }
+
+    fn back(&mut self) {
+        if self.screen != Screen::Status {
+            self.screen = Screen::Status;
+            self.cursor = self.home.min(self.rows().saturating_sub(1));
+        }
+    }
+
+    /// The action `id` was picked: ask, tell, or have it run.
+    pub fn choose(&mut self, id: &'static str) -> Effect {
+        let Some(a) = actions::lookup(id) else { return Effect::None };
+        if a.program.is_none() {
+            self.told = Some(id);
+        } else if a.needs_confirm {
+            self.ask = Some(self.question(id));
+        } else {
+            return Effect::Run(id);
+        }
+        Effect::None
+    }
+
+    fn question(&self, id: &'static str) -> Ask {
+        let commit = self.status().and_then(|s| s.update.remote_commit.as_deref()).map(level::short);
+        let (title, body): (String, String) = match id {
+            "uninstall" => (
+                "Uninstall nice-dns?".into(),
+                "This removes the stack and what it keeps (Tor state, the Pi-hole lists, the admin password) and the nice-dns command, and gives DNS back to the system.".into(),
+            ),
+            "reinstall" => (
+                "Reinstall nice-dns?".into(),
+                "The recorded choices are kept. The new stack is prepared first; the running one is replaced only when it is ready, and comes back if anything fails.".into(),
+            ),
+            "update" => (
+                "Install the different version?".into(),
+                format!(
+                    "The branch's {} is installed like a reinstall, with the recorded choices. The stack restarts.",
+                    commit.map_or("current commit".into(), |c| format!("commit {c}"))
+                ),
+            ),
+            _ => match words::selector_for(id) {
+                Some((sel, i)) => (
+                    format!("Switch {} to {}?", sel.subject, sel.choices[i]),
+                    "The stack is rebuilt from the kept source. This takes a few minutes and DNS stops briefly. The running stack stays if anything fails.".into(),
+                ),
+                None => (format!("{}?", actions::lookup(id).map_or(id, |a| a.label)), String::new()),
+            },
+        };
+        Ask { id, title, body, typed: (id == "uninstall").then(String::new) }
+    }
+
+    /// What `open-admin` and `show-password-path` say: a title and lines.
+    pub fn told_text(&self) -> Option<(&'static str, Vec<String>)> {
+        let admin = &self.status()?.admin;
+        Some(match self.told? {
+            "open-admin" => (
+                "The Pi-hole admin page",
+                match &admin.url {
+                    Some(u) => {
+                        let host = u.split_once("://").map_or(u.as_str(), |(_, r)| r).split('/').next().unwrap_or_default();
+                        let port = host.rsplit_once(':').map_or("80", |(_, p)| p);
+                        vec![
+                            format!("On this computer, open {u} in a browser."),
+                            format!("From another computer, first run there: ssh -L {port}:localhost:{port} <this computer>"),
+                            "Then open the same address there. The password is under Settings.".into(),
+                        ]
+                    }
+                    None => vec!["The status names no admin page.".into()],
+                },
+            ),
+            _ => (
+                "The Pi-hole admin password",
+                match &admin.password_path {
+                    Some(p) => vec!["It is in this file:".into(), p.clone()],
+                    None => vec!["The status names no password file.".into()],
+                },
+            ),
+        })
+    }
+
+    fn answer(&mut self, k: KeyCode) -> Effect {
+        let Some(ask) = &mut self.ask else { return Effect::None };
+        let yes = match (&mut ask.typed, k) {
+            (_, KeyCode::Esc) => {
+                self.ask = None;
+                return Effect::None;
+            }
+            (Some(t), KeyCode::Char(c)) => {
+                t.push(c);
+                false
+            }
+            (Some(t), KeyCode::Backspace) => {
+                t.pop();
+                false
+            }
+            (Some(t), KeyCode::Enter) => t == TYPED,
+            (None, KeyCode::Char('n')) => {
+                self.ask = None;
+                return Effect::None;
+            }
+            // Not enter: the press that opened the question must not answer it.
+            (None, KeyCode::Char('y')) => true,
+            _ => false,
+        };
+        if !yes {
+            return Effect::None;
+        }
+        self.ask.take().map_or(Effect::None, |a| Effect::Run(a.id))
+    }
+
     pub fn key(&mut self, k: KeyEvent) -> Effect {
+        if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            return Effect::Quit;
+        }
+        if self.ask.is_some() {
+            return self.answer(k.code);
+        }
+        if self.told.is_some() {
+            if matches!(k.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                self.told = None;
+            }
+            return Effect::None;
+        }
+        let installed = self.status().is_some();
         match k.code {
-            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Effect::Quit,
             KeyCode::Char('q') => return Effect::Quit,
+            KeyCode::Esc | KeyCode::Left => self.back(),
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(self.rows().saturating_sub(1)),
+            KeyCode::Char('l') => self.open(Screen::Log),
+            KeyCode::Char('?') => self.open(Screen::Help),
+            KeyCode::Char('s') if installed => self.open(Screen::Settings),
+            KeyCode::Char('r') if installed => return Effect::Run("health-run"),
+            KeyCode::Char(c) => {
+                // The card's own key, while the card is there.
+                if let Some(id) = self.problem().and_then(|p| p.fix).filter(|id| fix_key(id).is_some_and(|f| f.0 == c)) {
+                    return self.choose(id);
+                }
+            }
+            KeyCode::Enter => return self.enter(),
             _ => {}
         }
         Effect::None
     }
+
+    fn enter(&mut self) -> Effect {
+        let chosen = self.items().into_iter().filter_map(|i| if let Item::Row(r) = i { Some(r.target) } else { None }).nth(self.cursor);
+        match chosen {
+            Some(Target::Act(id)) => return self.choose(id),
+            Some(Target::Checks(g)) => {
+                let first = self.status().map_or(0, |s| level::groups(s).iter().take_while(|x| x.kind != g).map(|x| x.rows.len()).sum());
+                self.open(Screen::Checks);
+                self.cursor = first;
+            }
+            Some(Target::Nothing) | None => {}
+        }
+        Effect::None
+    }
+}
+
+fn group_of(s: &Status, id: &str) -> GroupKind {
+    level::groups(s).iter().find(|g| g.rows.iter().any(|r| r.id == id)).map_or(GroupKind::Other, |g| g.kind)
+}
+
+/// Every check in its group, each with the controller's own words.
+fn checks_items(s: &Status) -> Vec<Item> {
+    let mut out = Vec::new();
+    for g in level::groups(s) {
+        out.push(Item::Heading(format!("{} · {}", g.title, g.summary)));
+        for r in g.rows {
+            let how = match (r.failing, r.severity) {
+                (true, _) => "failing",
+                (false, Severity::Healthy) => "passing",
+                (false, _) => "unclear",
+            };
+            // The value of a route is its time; the others' is in the reason.
+            let time = if r.id.starts_with("route:") && !r.failing { format!(", {}", r.value) } else { String::new() };
+            let used = if r.in_use { ", in use" } else { "" };
+            let tint = severity_tint(r.severity);
+            out.push(Item::Row(Row { sign: Some(tint), name: r.name, value: format!("{how}{time}{used}"), tint, target: Target::Nothing }));
+            out.push(Item::Detail(r.reason));
+        }
+        out.push(Item::Blank);
+    }
+    out.push(Item::Heading("History".into()));
+    out.push(row("Show recent failures", "", Target::Act("failures")));
+    out
 }
