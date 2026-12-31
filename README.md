@@ -46,66 +46,40 @@ nice-dns uninstall
 
 ## The window and the terminal UI (Linux)
 
-![The nice-dns window on Linux: the Overview view](docs/images/gui-linux.png)
+![The nice-dns window on Linux](docs/images/gui-linux.png)
 
 A machine with a desktop gets `nice-dns-gui`, with a launcher in the
-applications menu. Overview says in one sentence whether DNS is protected,
-draws the lookup path and holds the bridges switch, the Pi-hole admin and the
-update row. Checks shows every check and the recent repairs. Setup changes
-the Tor proxy and the Pi-hole image, and restarts, reinstalls or uninstalls.
-Root steps ask for your password through the system's dialog (polkit). It
-needs GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04, Linux Mint 22 or later).
+applications menu. Its one page says whether DNS is protected, what is wrong if
+it is not, and offers the fix. The gear opens Settings: the Tor proxy, the
+Pi-hole image, updates, restart, reinstall and uninstall. Root steps ask for
+your password. It needs Ubuntu 24.04, Linux Mint 22 or later (libadwaita 1.5).
 
-A machine without a desktop gets `nice-dns-tui` instead, which does the same
-in a terminal of 80x24 or more, over ssh too. Open either with `nice-dns ui`:
+A machine without a desktop gets `nice-dns-tui`, which does the same in a
+terminal of 80x24 or more. Over ssh, an action goes on when the connection
+drops. Open either with `nice-dns ui`:
 
 ```text
-nice-dns
-────────────────────────────────────────────────────────────────────────────────
-
 ✓ DNS is protected
   Every lookup leaves through Tor. Checked just now.
 
   ● This computer ── ● Pi-hole ── ● Unbound ── ● Tor ── ● Cloudflare
   Answered in 1.1 s on the Cloudflare Tor exit route. 3 backup routes are ready.
-
-Checks
- › ✓ This computer                                        5 passing
-   ✓ Services                                             6 passing
-   ✓ Routes through Tor                                   4 passing
-
-Controls
-     Tor bridges                                          on
-     Check and repair automatically                       on
-     Pi-hole admin                                        localhost:8880/admin
-
-────────────────────────────────────────────────────────────────────────────────
-↑↓ move   enter open   r run checks   s settings   l log   ? keys   q quit
 ```
 
-An action goes on to its end when the connection drops, and sudo asks for
-your password inside the UI. `--ui auto|window|terminal|none` on `install`,
-`reinstall` or `update` picks another UI; later installs keep the choice.
-Both UIs are release assets checked against `release/assets.lock`; an install
-that cannot fetch one goes on without it and says so.
+`--ui auto|window|terminal|none` on `install`, `reinstall` or `update` picks
+another UI, and later installs keep it. Each is a release asset checked against
+`release/assets.lock`; an install that cannot fetch one goes on without it.
 
 ## The menu bar (macOS)
 
-![The nice-dns window on a Mac: the Overview view](docs/images/gui-mac.png)
+![The nice-dns window on a Mac](docs/images/gui-mac.png)
 
-On macOS the installer puts `nice-dns.app` in `~/Applications` (yours, no
-administrator password). Open it and a shield appears in the menu bar: a
-check mark when DNS is protected, an exclamation mark (amber) when DNS works
-but a check needs attention or the status is out of date, a cross (red) when
-DNS is down, a slashed shield when nothing is installed. Click it for a panel
-with the status, the lookup path, the bridges switch, Run Checks Now, Open
-Pi-hole Admin and Restart the Stack. Open nice-dns shows the same Overview,
-Checks and Setup views as the Linux window; the proxy and Pi-hole selectors
-live in Setup. An action from the panel opens the window only when it asks a
-question or fails. Like the Linux window it is a release asset
-checked against `release/assets.lock`; an install without network goes on
-without it and says so. It does not start by itself at login yet; add it under
-System Settings > General > Login Items if you want it there.
+The installer puts `nice-dns.app` in `~/Applications`, a release asset too.
+Open it and a shield in the menu bar shows a check mark when DNS is protected,
+an amber exclamation mark when something needs attention and a red cross when
+DNS is down. Click it for the status and the everyday controls; Open nice-dns
+shows the same page as on Linux. To start it at login, add it in System
+Settings > General > Login Items.
 
 ## Install
 

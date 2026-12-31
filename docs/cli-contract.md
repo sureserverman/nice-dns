@@ -294,21 +294,37 @@ Its hooks are for tests and live proofs:
 
 The menu-bar app (`gui/mac`, Swift; installed by the macOS installer into
 `~/Applications/nice-dns.app` from a release asset, `docs/release-inputs.md`)
-reads this contract the same way as the Linux GUI: `nice-dns status --tsv`
-when it starts and every 5 s, schema `nice-dns-status/1` only, and every
-menu item, button and the bridges switch is a row of its bundled copy of
-`gui/share/actions.tsv` (checked against the shared table at build time). It
-finds `nice-dns` on `PATH`, else in `~/.local/bin`, else where the installer
-falls back to; the commands it runs get `~/.local/bin`, `/opt/homebrew/bin` and
-`/usr/local/bin` on their `PATH`. The menu-bar glyph is grey when nothing is
-installed; red when the status cannot be shown, the controller's verdict is
-`FAIL` or an observation is `unhealthy`; amber when the controller is stale,
-its verdict is not `OK`, an observation is not `healthy` or a file status reads
-is unreadable; green otherwise (gui/mac/Sources/NiceDNSKit/Session.swift). The window's
-Proxy and Pi-hole pickers and the menu's two submenus (a check mark on the
-installed value) are the same four `switch` rows, set and reverted as on
-Linux. One action runs at a time; uninstall (typed), reinstall and a switch
-ask first.
+reads this contract the same way as the Linux GUI:
+
+- It runs `nice-dns status --tsv` when it starts and every 5 s, and refuses
+  any schema but `nice-dns-status/1`. It finds `nice-dns` on `PATH`, else in
+  `~/.local/bin`, else where the installer falls back to; the commands it runs
+  get `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` on their `PATH`.
+- Every button and switch that runs a command is a row of its bundled copy of
+  `gui/share/actions.tsv` (checked against the shared table at build time).
+- The window is the Linux window's page, with the same words
+  (`gui/mac/Sources/NiceDNSKit/Page.swift`): the headline, the problem card,
+  the lookup path with each step's checks, the switches, the Pi-hole admin
+  page, the last repair, the checks of no step, and the banner for a
+  different version. The bar under it shows the installer's steps in the same
+  way.
+- The gear and Command-comma open Settings, a window of its own with what
+  Linux has there. The Proxy and Pi-hole selectors are the same four `switch`
+  rows, set and put back as on Linux. A question is asked in the window it
+  came from; an action started in Settings closes it and shows the page.
+- The menu-bar panel shows the window's headline and problem card, the path
+  as one line, the bridges switch, Run checks, Open Pi-hole admin and Restart
+  everything, and leads to the window and Settings; for a different version it
+  has a row that opens the window with its banner. It has no control the
+  window lacks. An action started there opens the window only when it asks a
+  question or fails.
+- The menu-bar symbol follows the headline's level
+  (`gui/mac/Sources/NiceDNSKit/Level.swift`): green when DNS is protected; red
+  when it is down or the status cannot be shown; amber when a check needs
+  attention, the last pass is stale or a change runs (`controller held`); grey
+  when nothing is installed or no pass has run yet.
+- One action runs at a time; uninstall (typed), reinstall, update and a
+  switch ask first.
 
 Its hooks are for tests and live proofs. The program is
 `~/Applications/nice-dns.app/Contents/MacOS/NiceDNSGUI`; over ssh, run it in
@@ -319,6 +335,8 @@ container runtime.
 |---|---|
 | `--check` | Reads the status once; prints one line; exit 0 installed (`installed: generation <g>; controller <verdict>, <freshness>`), 1 not installed or no `nice-dns` (the line names the path looked for), 2 otherwise. |
 | `--screenshot <png>` | Draws the window for the current status into `<png>` from an off-screen window (no Screen Recording permission) and exits. |
+| `--view main\|settings` | After `--screenshot <png>`: the page, or the Settings window (exit 1 when nothing is installed). |
+| `--screenshot-panel <png>` | Draws the menu-bar panel in the same way. |
 | `--run-action <id> --exit` | Runs one action of the table with no dialog, prints the output pane and exits with the action's status; an action that runs no command (`open-admin`, `show-password-path`) is refused with exit 2. |
 | `--version` | `nice-dns-gui <version>` (the release tag without its `v`). |
 
