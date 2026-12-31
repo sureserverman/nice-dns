@@ -830,6 +830,44 @@ t_status_flags_a_stale_or_missing_pass_and_still_prints_it() {
   done
 }
 
+# The checks are stopped while an install, an uninstall, a restart or a bridges
+# change runs, so their last result says nothing about now (demo, 2026-12-31:
+# "DNS is protected" for three minutes without DNS).
+t_status_says_when_a_running_change_holds_the_checks() {
+  local u t0 f
+  for u in $(cl_platforms); do
+    st_world "$u"; st_rows
+    assert_eq "" "$(st_val controller held)" "$u: no row when nothing runs"
+    f="$ST_INST/held" t0="$(date +%s)"
+    # $$ in the subshell is this test's own process: it runs on.
+    (
+      HOME="$CL_HOME" PATH="$CL_FAKE:$PATH" ND_INST_PLATFORM="$ST_PLAT"
+      unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_DATA_HOME
+      # shellcheck source=/dev/null
+      . "$NICE_DNS_ROOT/lib/install.sh"
+      ND_INST_PLATFORM="$ST_PLAT"
+      nd_install_hold_controller
+    ) || fail "$u: the hold failed"
+    [ -f "$f" ] || fail "$u: the hold leaves its note"
+    ST_NOW="$(date +%s)"; st_pass "$ST_NOW" OK; st_rows
+    assert_rc 0 "$ST_RC" "$u: rows: $(cat "$CL_W/st-err")"
+    assert_eq "" "$ST_CALLS" "$u: and status still runs nothing"
+    [ "$(st_val controller held)" -ge "$t0" ] 2>/dev/null || fail "$u: held since when: '$(st_val controller held)'"
+    # A process that ended, an old note (its number may be another's by now),
+    # one from the future and one that is no note hold nothing.
+    ( exit 0 ) & wait $!
+    printf '%s %s\n' "$!" "$ST_NOW" >"$f"; st_rows
+    assert_eq "" "$(st_val controller held)" "$u: its process ended"
+    printf '%s %s\n' "$$" "$((ST_NOW - 3601))" >"$f"; st_rows
+    assert_eq "" "$(st_val controller held)" "$u: more than an hour old"
+    printf '%s %s\n' "$$" "$((ST_NOW + 60))" >"$f"; st_rows
+    assert_eq "" "$(st_val controller held)" "$u: dated in the future"
+    printf '%s; rm\n' "$$" >"$f"; st_rows
+    assert_rc 0 "$ST_RC" "$u: a broken note is no error: $(cat "$CL_W/st-err")"
+    assert_eq "" "$(st_val controller held)" "$u: and holds nothing"
+  done
+}
+
 # Close-out M1: `nice-dns-health stop` on macOS unloads the agent but keeps
 # its plist, so the plist alone is no evidence the schedule runs; the stop
 # leaves schedule-stopped beside the controller's receipt.

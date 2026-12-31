@@ -53,9 +53,10 @@ fn from_table(d: &CheckDef) -> Problem {
 }
 
 /// The one problem to show first, or `None` when all is well, when nothing
-/// has been checked yet and when nothing is installed.
+/// has been checked yet, when nothing is installed and while a change runs
+/// (the last results are from before it).
 pub fn problem(s: &Status, now: u64) -> Option<Problem> {
-    if s.install.installed == Some(false) {
+    if s.install.installed == Some(false) || s.controller.held.is_some() {
         return None;
     }
     match s.controller.stale {

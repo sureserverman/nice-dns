@@ -226,6 +226,8 @@ pub fn short(sha: &str) -> &str {
 pub enum Level {
     Error,
     NotInstalled,
+    /// An install, a restart or another change is running.
+    Held,
     Waiting,
     Stale,
     Down,
@@ -259,6 +261,7 @@ impl Level {
         match self {
             Level::Error => "error",
             Level::NotInstalled => "not-installed",
+            Level::Held => "held",
             Level::Waiting => "waiting",
             Level::Stale => "stale",
             Level::Down => "down",
@@ -269,7 +272,7 @@ impl Level {
 
     /// The results are old: the path is neutral and the rows are dimmed.
     pub fn old_results(self) -> bool {
-        matches!(self, Level::Waiting | Level::Stale)
+        matches!(self, Level::Held | Level::Waiting | Level::Stale)
     }
 }
 
@@ -312,6 +315,9 @@ pub(crate) fn verdict_fails_the_chain(s: &Status) -> bool {
 
 /// The level of an installed status; first match wins (SPEC 3).
 pub fn level(s: &Status) -> Level {
+    if s.controller.held.is_some() {
+        return Level::Held;
+    }
     match s.controller.stale {
         Some(Stale::Never) => return Level::Waiting,
         Some(Stale::Seconds(_) | Stale::Future) => return Level::Stale,
@@ -609,6 +615,15 @@ pub fn hero(s: &Status, level: Level, now: u64) -> Hero {
                     },
                 )
             }
+        }
+        Level::Held => {
+            let since = s.controller.held.map_or(String::new(), |e| format!(" Started {}.", ago(e, now)));
+            run(
+                Tint::Attention,
+                "nice-dns-warning-symbolic",
+                "nice-dns is being changed",
+                format!("An install, a restart or another change is running, and DNS may stop until it ends.{since}"),
+            )
         }
         Level::Waiting => run(
             Tint::Neutral,
@@ -1103,6 +1118,21 @@ mod tests {
 
     // ------------------------------------------------------- the level
 
+    /// `text` while an install or a restart holds the checks, since 2 minutes.
+    fn held(text: &str) -> String {
+        text.replacen("controller\tschedule", &format!("controller\theld\t{}\ncontroller\tschedule", NOW - 120), 1)
+    }
+
+    #[test]
+    fn a_running_change_never_reads_as_protected() {
+        let h = hero_of(&held(INSTALLED));
+        assert_eq!((h.title.as_str(), h.tint), ("nice-dns is being changed", Tint::Attention));
+        assert_eq!(h.subtitle, "An install, a restart or another change is running, and DNS may stop until it ends. Started 2 min ago.");
+        // What the last pass saw is old: nothing on the path is green.
+        assert!(level(&st(&held(INSTALLED))).old_results());
+        assert_eq!(crate::problem::problem(&st(&held(&obs_is(INSTALLED, "container:unbound", "unhealthy", "exited"))), NOW), None);
+    }
+
     #[test]
     fn level_table() {
         let cases: Vec<(&str, String, Level)> = vec![
@@ -1110,6 +1140,9 @@ mod tests {
             ("stale 942 s", STALE.into(), Level::Stale),
             ("no pass yet", INSTALLED.replacen("controller\tstale\tno", "controller\tstale\tnever", 1), Level::Waiting),
             ("pass in the future", INSTALLED.replacen("controller\tstale\tno", "controller\tstale\tfuture", 1), Level::Stale),
+            ("a change is running", held(INSTALLED), Level::Held),
+            ("a change is running over old results", held(STALE), Level::Held),
+            ("a change is running over a fault", held(&obs_is(INSTALLED, "dns-owner", "unhealthy", "x")), Level::Held),
             ("one backup route unhealthy", onion_down_exit_selected(), Level::Attention),
             (
                 "filtering unhealthy",
@@ -1155,7 +1188,7 @@ mod tests {
         assert_eq!(Level::of_view(&model::classify(Some(2), "")), Level::Error);
         assert_eq!(Level::of_view(&model::classify(Some(0), INSTALLED)), Level::Ok);
         assert_eq!(Level::of_view(&model::classify(Some(0), STALE)), Level::Stale);
-        for l in [Level::Error, Level::NotInstalled, Level::Waiting, Level::Stale, Level::Down, Level::Attention, Level::Ok] {
+        for l in [Level::Error, Level::NotInstalled, Level::Held, Level::Waiting, Level::Stale, Level::Down, Level::Attention, Level::Ok] {
             assert!(!l.name().is_empty());
         }
     }

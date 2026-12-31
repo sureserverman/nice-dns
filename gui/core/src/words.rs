@@ -98,8 +98,17 @@ pub fn result_title(id: &str, last_line: Option<&str>) -> String {
     }
 }
 
-/// "{label} did not finish", with the label the window's own buttons use.
-pub fn failed_title(id: &str) -> String {
+/// `nice-dns-health run` ran every check and one was not clean: exit 1.
+fn found_something(id: &str, end: &Event) -> bool {
+    id == "health-run" && matches!(end, Event::Exit(Exit::Code(1)))
+}
+
+/// "{label} did not finish", with the label the window's own buttons use; for
+/// checks that did run and found something, that.
+pub fn failed_title(id: &str, end: &Event) -> String {
+    if found_something(id, end) {
+        return "Not every check passed".into();
+    }
     let label = match id {
         "install" => "Install".to_string(),
         "reinstall" => "Reinstall".into(),
@@ -153,6 +162,8 @@ pub fn outcome(id: &str, end: &Event, lines: &[String]) -> String {
                 "unknown (exit 1)".into()
             } else if id == "update" && c == 11 {
                 "installed, but the check afterwards did not say current (exit 11)".into()
+            } else if found_something(id, end) {
+                "finished with a finding (exit 1)".into()
             } else if c == 0 {
                 "finished (exit 0)".into()
             } else {
@@ -223,8 +234,18 @@ mod tests {
         assert_eq!(result_title("restart", Some("done")), "Restart the stack: finished");
         assert_eq!(result_title("bridges-on", Some("fake nice-dns: done")), "Turn bridges on: finished");
         assert_eq!(result_title("update-check", None), "Check for an update: finished");
-        assert_eq!(failed_title("proxy-socat"), "Switching the Tor proxy to socat did not finish");
-        assert_eq!(failed_title("restart"), "Restart did not finish");
+        assert_eq!(failed_title("proxy-socat", &code(1)), "Switching the Tor proxy to socat did not finish");
+        assert_eq!(failed_title("restart", &code(1)), "Restart did not finish");
+    }
+
+    #[test]
+    fn checks_that_ran_and_found_a_fault_are_not_called_unfinished() {
+        // `nice-dns-health run` exits 1 when a check is not clean.
+        assert_eq!(failed_title("health-run", &code(1)), "Not every check passed");
+        assert_eq!(outcome("health-run", &code(1), &[]), "finished with a finding (exit 1)");
+        assert_eq!(failed_title("health-run", &code(130)), "Run checks did not finish");
+        assert_eq!(outcome("health-run", &code(2), &[]), "failed (exit 2)");
+        assert!(!succeeded("health-run", &code(1)));
     }
 
     #[test]

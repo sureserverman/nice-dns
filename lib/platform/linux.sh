@@ -177,11 +177,12 @@ nd_platform_container_absent() {
 # RestartCount stays 0. NRestarts counts automatic restarts and starts again
 # from 0 when the unit is started or restarted by hand. 3 no CLI; 124
 # deadline; 1 inspect failed or its output did not parse; 5 the restart
-# count could not be read. On 1 and 5, <tmp>/cst.err holds the reason.
+# count could not be read. It is `container inspect`, since a plain inspect
+# answers for the image of the same name once the container is gone. On 1 and 5, <tmp>/cst.err holds the reason.
 nd_platform_container_state() {
   local bin rc n
   bin="$(nd_platform_runtime_bin)" || return 3
-  nd_bounded "$2" "$3/cst" "$3/cst.err" "$bin" inspect -f '{{.State.Status}} {{if .State.Healthcheck}}{{.State.Healthcheck.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.ExitCode}}{{if .State.Healthcheck}}{{range .State.Healthcheck.Log}}
+  nd_bounded "$2" "$3/cst" "$3/cst.err" "$bin" container inspect -f '{{.State.Status}} {{if .State.Healthcheck}}{{.State.Healthcheck.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.ExitCode}}{{if .State.Healthcheck}}{{range .State.Healthcheck.Log}}
 @@nd-health-log@@ {{.Output}}{{end}}{{end}}' "$1"; rc=$?
   case "$rc" in 0) ;; 124) return 124 ;; *) return 1 ;; esac
   nd_bounded "$2" "$3/cst.nr" "$3/cst.err" systemctl --user show -p NRestarts --value "$1.service"; rc=$?

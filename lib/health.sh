@@ -294,6 +294,9 @@ _nd_obs_container() {
     0) ;;
     124) _nd_obs "container:$c" indeterminate $(($(_nd_now_ms) - t0)) "deadline: the state of $c gave no answer within ${dl}s restarts ?"; return 0 ;;
     *) e="$(nd_platform_stderr "$_ND_H_TMP/cst.err" | head -n 1 | tr -d '\000-\037\177' | cut -c1-120)"
+       case "$rc:$e" in 1:*"no such container"*)
+         _nd_obs "container:$c" indeterminate $(($(_nd_now_ms) - t0)) "absent: there is no $c container restarts ?"; return 0 ;;
+       esac
        if [ "$rc" = 5 ]; then what="the restart count of $c"; else what="the state of $c"; fi
        _nd_obs "container:$c" indeterminate $(($(_nd_now_ms) - t0)) "unknown: $what is not readable (exit $rc${e:+: $e}) restarts ?"; return 0 ;;
   esac
