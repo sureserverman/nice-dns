@@ -62,7 +62,7 @@ public enum Glyph: String, Equatable {
     /// for attention and stale, red for down and for a status that cannot be
     /// shown, green for ok.
     public static func of(_ view: StatusView) -> Glyph {
-        Level.of(view).glyph
+        Level.shown(view).glyph
     }
 }
 

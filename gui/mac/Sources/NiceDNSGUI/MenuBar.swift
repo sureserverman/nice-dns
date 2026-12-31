@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var item: NSStatusItem!
     private var popover: NSPopover!
     private var window: NSWindow?
+    private var settings: NSWindow?
     private var watch: Set<AnyCancellable> = []
     private var bundleWatch = BundleWatch()
     private var bundleTimer: Timer?
@@ -34,10 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.drawGlyph() }
             .store(in: &watch)
-        // A question asked from the panel needs the window to be asked in.
+        // A question asked from the panel needs the window to be asked in;
+        // one from Settings is asked there.
         model.$confirm
             .receive(on: RunLoop.main)
-            .sink { [weak self] c in if c != nil { self?.openWindow() } }
+            .sink { [weak self] c in if c != nil, self?.model.confirmIn == .window { self?.openWindow() } }
             .store(in: &watch)
         // D4: an action started from the panel opens the window only when it
         // needs a question (above) or fails; the failed bar and its output are there.
@@ -46,9 +48,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.openWindow() }
             .store(in: &watch)
+        // The bar of a running action is in the window, so an action started
+        // in Settings closes it and shows the window.
+        model.$busy
+            .receive(on: RunLoop.main)
+            .sink { [weak self] busy in if busy { self?.leaveSettings() } }
+            .store(in: &watch)
+        // Nothing to set once nothing is installed.
+        model.$page
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in if self?.model.installed == false { self?.settings?.orderOut(nil) } }
+            .store(in: &watch)
         drawGlyph()
-        // An accessory app has no main menu to carry key equivalents: ⌘1, ⌘2 and
-        // ⌘3 pick the window's views while it is the key window, ⌘O and ⌘Q act
+        // An accessory app has no main menu to carry key equivalents: ⌘, opens
+        // Settings from the app's own windows and the panel, ⌘O and ⌘Q act
         // while the panel is open.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.handleKey(e) ?? e }
         model.startRefreshing()
@@ -64,6 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func handleKey(_ e: NSEvent) -> NSEvent? {
         guard e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
               let ch = e.charactersIgnoringModifiers else { return e }
+        if ch == ",", model.installed, popover.isShown || window?.isKeyWindow == true || settings?.isKeyWindow == true {
+            openSettings()
+            return nil
+        }
         if popover.isShown {
             switch ch {
             case "o": popover.performClose(nil); openWindow(); return nil
@@ -71,9 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             default: return e
             }
         }
-        guard let n = Int(ch), (1...ViewTab.allCases.count).contains(n), window?.isKeyWindow == true, model.status != nil else { return e }
-        model.view = ViewTab.allCases[n - 1]
-        return nil
+        return e
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -122,13 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     @objc func openWindow() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                             backing: .buffered, defer: false)
-            w.title = "nice-dns"
-            w.contentMinSize = NSSize(width: 680, height: 560)
-            w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: WindowView(model: model))
+            let w = Windows.main(model, openSettings: { [weak self] in self?.openSettings() })
             w.center()
             w.delegate = self
             window = w
@@ -136,6 +145,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.performClose(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func openSettings() {
+        guard model.installed else { return }
+        if settings == nil {
+            settings = Windows.settings(model)
+            settings?.center()
+        }
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func leaveSettings() {
+        guard let s = settings, s.isVisible else { return }
+        // The question it asked may still be sliding away.
+        if let q = s.attachedSheet { s.endSheet(q) }
+        s.orderOut(nil)
+        openWindow()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

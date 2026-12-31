@@ -508,6 +508,12 @@ do {
     check("the check tables read", false, "\(error)")
 }
 
+/// Every `obs` row is under one step of the path or in the last group.
+func homes(_ what: String, _ s: Status, _ b: PageBody) {
+    let drawn = (PathNodeID.allCases.map(Optional.some) + [nil]).flatMap { b.checks(of: $0) }.map(\.id)
+    check("\(what): every check has one home", drawn.sorted() == s.obs.map(\.name).sorted(), "\(drawn.count) of \(s.obs.count) drawn")
+}
+
 // The problem card says the words gui/core says: gui/share/fixtures/problems.tsv.
 // `change` alters the fixture first: rows joined by " ;; ", their fields by "|";
 // a row replaces the one with its first two fields, or goes to the end.
@@ -534,9 +540,79 @@ do {
         check("problem case \(i + 1): \(f[3].isEmpty ? "none" : f[3])", f.count == 8 && got == Array(f[3...]), "want \(f[3...]), got \(got)")
         let fine = [.ok, .waiting].contains(Level.of(s)) || s.install.installed == false
         check("problem case \(i + 1) agrees with the level", (p == nil) == fine)
+        // The page: the headline or the card says the title, the card the rest.
+        let b = pageBody(s, now: now)
+        let c = b.card
+        let onPage = [c.map { $0.title ?? b.header.title }, c?.meaning, c?.repair, c?.fix?.id, b.problemStep?.rawValue].map { $0 ?? "" }
+        check("problem case \(i + 1) is on the page", onPage == Array(f[3...]), "want \(f[3...]), got \(onPage)")
+        check("problem case \(i + 1): one button, and Down in the headline only when DNS is",
+              b.runChecks == (c?.fix == nil) && (b.level == .down) == (c?.down == true) && (c?.fix.map { !$0.button.isEmpty && !$0.lead.isEmpty } ?? true),
+              "\(b.level) \(String(describing: c))")
+        homes("problem case \(i + 1)", s, b)
     }
 } catch {
     check("problems.tsv reads", false, "\(error)")
+}
+
+// The page of each fixture (gui/linux/src/page.rs says the same).
+let downStatus = fixtureStatus("status-down.tsv")
+let repairingStatus = fixtureStatus("status-repairing.tsv")
+for (n, s) in [("installed", okStatus), ("stale", staleStatus), ("update", updateStatus), ("down", downStatus), ("repairing", repairingStatus)] {
+    homes("the \(n) fixture", s, pageBody(s, now: nowFresh))
+}
+do {
+    let ok = pageBody(okStatus, now: nowFresh)
+    check("a healthy page has no card and one Run checks", ok.card == nil && ok.runChecks && ok.level == .ok && ok.problemStep == nil)
+    check("the last repair says when and what", ok.lastRepairTitle == "Last repair 1 h ago"
+          && ok.lastRepairText == "Moved back to the Cloudflare onion route" && ok.repairs.count == 2, ok.lastRepairTitle)
+    let none = pageBody(tweak(okStatus) { $0.recent = [] }, now: nowFresh)
+    check("no repair yet says so", none.lastRepairTitle == "No repairs yet" && none.lastRepairText == "nice-dns has not had to repair anything.")
+    let down = pageBody(downStatus, now: nowFresh)
+    check("a headline that says down leaves the rest to the card", down.header.title == "DNS is down" && down.header.subtitle.hasPrefix("Checked ")
+          && down.card?.fix == Fix(id: "restart", button: "Restart everything", lead: "To fix it, restart everything."), "\(down.header) \(String(describing: down.card))")
+    let rep = pageBody(repairingStatus, now: 1_794_251_840).card
+    check("a repair under way is on the card with the time since its start", rep?.repair == "nice-dns is restarting it now. Started 20 s ago."
+          && rep?.fix?.lead == "If it does not come back, restart everything.", "\(String(describing: rep))")
+    let states = { (b: PageBody, n: PathNodeID?) in b.checks(of: n).map { "\($0.id)=\($0.state)" } }
+    check("a step's checks say their state, failing ones first",
+          states(down, .tor) == ["container:tor-socat=Not running", "proxy=Not checked"] && states(down, .computer) == ["dns-owner=Passing"]
+          && states(down, nil) == ["runtime=Failing", "install-drift=Passing"], "\(states(down, .tor)) \(states(down, nil))")
+    let onion = ok.checks.first { $0.id == "route:cloudflare-onion" }
+    check("a route says its seconds and the selected one is in use, the runtime its containers",
+          onion?.state == "1.9 s" && onion?.inUse == true && ok.checks.filter(\.inUse).count == 1
+          && ok.checks.first { $0.id == "runtime" }?.state == "3 running", "\(String(describing: onion))")
+    let new = pageBody(tweak(okStatus) { $0.obs.append(Obs(name: "new-thing", verdict: "unhealthy", ms: 5, reason: "a reason")) }, now: nowFresh)
+    check("a name this version does not know is in the last group", new.checks(of: nil).first.map { "\($0.id)=\($0.state)" } == "new-thing=Failing")
+    let own = pageBody(tweak(okStatus) { s in
+        if let i = s.obs.firstIndex(where: { $0.name == "container:unbound" }) {
+            s.obs[i].verdict = "unhealthy"
+            s.obs[i].reason = "unhealthy: no answer restarts 0"
+        }
+    }, now: nowFresh)
+    check("what does not stop DNS is not called down", own.level == .attention && own.card?.down == false, "\(own.level)")
+    let stopped = pageBody(tweak(staleStatus) { $0.controller.schedule = "stopped" }, now: nowFresh)
+    check("a stopped schedule is fixed by turning it on, and its title is said once", stopped.header.title == "Automatic checks are off"
+          && stopped.card?.title == nil && stopped.card?.fix?.id == "health-start" && stopped.card?.fix?.button == "Turn on")
+
+    // While an install or a restart runs, the last results say nothing.
+    for (n, f) in [("a healthy", "status-installed.tsv"), ("a broken", "status-down.tsv"), ("an old", "status-stale.tsv")] {
+        let text = try String(contentsOf: fixtures.appendingPathComponent(f), encoding: .utf8)
+        let b = pageBody(try Status.parse(text + "controller\theld\t\(nowFresh - 120)\n"), now: nowFresh)
+        check("a change under way over \(n) status: no card, no green path", b.level == .held && b.header.title == "nice-dns is being changed"
+              && b.header.subtitle == "An install, a restart or another change is running, and DNS may stop until it ends. Started 2 min ago."
+              && b.card == nil && b.path.nodes.allSatisfy { $0.tone == .neutral }, "\(b.level) \(b.header)")
+    }
+
+    check("with every route failing the resolver does not answer, selected or not",
+          lookupPath(tweak(okStatus) { s in for n in s.obs.map(\.name) where n.hasPrefix("route:") { setVerdict(&s, n, "unhealthy") } }).nodes[4].caption == "Not answering")
+    let failedRepair = pageBody(tweak(okStatus) { $0.recent = [Recent(epoch: nowFresh - 60, target: "pi-hole", result: "failed")] }, now: nowFresh)
+    check("a repair that failed says so", failedRepair.lastRepairText == "Restarted Pi-hole (failed)", failedRepair.lastRepairText)
+
+    check("a new problem opens its step, a repaired one closes it, and else the choice stays",
+          openStep(nil, was: nil, is: .tor) == .tor && openStep(.pihole, was: nil, is: .tor) == .tor && openStep(nil, was: .tor, is: .tor) == nil
+          && openStep(.pihole, was: .tor, is: .tor) == .pihole && openStep(.tor, was: .tor, is: nil) == nil && openStep(.pihole, was: .tor, is: nil) == .pihole)
+} catch {
+    check("the page's fixtures read", false, "\(error)")
 }
 
 // The installer's step lines, from a real install's stdout (the sample gui/core reads too).
@@ -625,10 +701,10 @@ check("the hero symbols", Level.ok.heroSymbol == "checkmark.shield" && Level.att
       && Level.stale.heroSymbol == "exclamationmark.triangle" && Level.down.heroSymbol == "exclamationmark.shield"
       && Level.waiting.heroSymbol == "shield" && Level.notInstalled.heroSymbol == "shield")
 
-// The hero's copy (spec section 3).
+// The hero's copy.
 let heroOK = hero(okStatus, now: nowFresh)
 check("the ok hero", heroOK.title == "DNS is protected" && heroOK.subtitle == "Every lookup leaves through Tor. Checked just now."
-      && heroOK.action == .runChecks && heroOK.brief == "Checked just now.", "\(heroOK)")
+      && heroOK.brief == "Checked just now.", "\(heroOK)")
 let heroBackup = hero(oneRouteDown, now: nowFresh)
 check("the backup-route hero", heroBackup.title == "DNS works, on a backup route"
       && heroBackup.subtitle == "The Cloudflare onion route is not answering. Lookups still leave through Tor.", "\(heroBackup)")
@@ -642,26 +718,21 @@ check("the n-checks hero says 1 check needs attention",
 let heroStale = hero(staleStatus, now: passAt + 942)
 check("the stale hero says it in words, never stale 942s",
       heroStale.title == "Status is out of date" && heroStale.subtitle == "The last check ran 15 min ago. Checks are overdue."
-      && heroStale.action == .runChecks && !"\(heroStale)".contains("stale 942"), "\(heroStale)")
+      && !"\(heroStale)".contains("stale 942"), "\(heroStale)")
 let heroOff = hero(tweak(staleStatus) { $0.controller.schedule = "stopped" }, now: passAt + 942)
-check("the schedule-stopped hero offers Turn On", heroOff.title == "Automatic checks are off"
-      && heroOff.subtitle == "The last check ran 15 min ago." && heroOff.action == .turnOn, "\(heroOff)")
+check("the schedule-stopped hero", heroOff.title == "Automatic checks are off"
+      && heroOff.subtitle == "The last check ran 15 min ago.", "\(heroOff)")
 let heroWait = hero(tweak(okStatus) { $0.controller.stale = Stale.never }, now: nowFresh)
 check("the waiting hero", heroWait.title == "Waiting for the first check" && heroWait.subtitle == "nice-dns has not checked this install yet.")
 let heroOwner = hero(tweak(okStatus) { setVerdict(&$0, "dns-owner", "unhealthy") }, now: nowFresh)
 check("dns-owner down names the check", heroOwner.title == "This computer is not using nice-dns"
-      && heroOwner.subtitle == "/etc/resolv.conf: nameserver 127.0.0.1 only" && heroOwner.level == .down, "\(heroOwner)")
+      && heroOwner.subtitle == "Checked just now." && heroOwner.level == .down, "\(heroOwner)")
 let allRoutesDown = tweak(okStatus) { s in for n in s.obs.map(\.name) where n.hasPrefix("route:") { setVerdict(&s, n, "unhealthy") } }
 check("no route answers", hero(allRoutesDown, now: nowFresh).title == "DNS is down"
-      && hero(allRoutesDown, now: nowFresh).subtitle == "No route through Tor is answering.")
-check("another down check puts its headline in the subtitle",
-      hero(tweak(okStatus) { setVerdict(&$0, "unbound", "unhealthy") }, now: nowFresh).subtitle == "Unbound is not answering")
+      && hero(allRoutesDown, now: nowFresh).subtitle == "Checked just now.")
 check("a chain-resolves verdict alone still says DNS is down",
       hero(tweak(okStatus) { $0.controller.verdict = "FAIL [chain-resolves]" }, now: nowFresh).title == "DNS is down")
-check("the hero of a not-installed view has no controller button",
-      hero(view("status-not-installed.tsv", 1), now: nowFresh).action == nil)
-
-// The lookup path (spec section 4.2).
+// The lookup path.
 let pathOK = lookupPath(okStatus)
 check("the five nodes, captions and tones of an ok stack",
       pathOK.nodes.map(\.label) == ["This Mac", "Pi-hole", "Unbound", "Tor", "Cloudflare"]
@@ -670,7 +741,9 @@ check("the five nodes, captions and tones of an ok stack",
       && pathOK.nodes.map(\.id) == PathNodeID.allCases, "\(pathOK.nodes)")
 check("the footer names the seconds, the route and the backups",
       pathOK.footer == "Answered in 1.9 s on the Cloudflare onion route. 3 backup routes are ready.", pathOK.footer)
-check("no node repeats the word healthy", !pathOK.sentence.contains("healthy"))
+check("the path is read out in words, each step with its state", !pathOK.sentence.contains("healthy")
+      && pathOK.sentence == "How a lookup travels: This Mac (Asks, not checked), then Pi-hole (Blocks ads, working), then Unbound (Resolves, working), then Tor (7 bridges, working), then Cloudflare (Onion resolver, working)"
+      && pathOK.nodes[3].spoken == "Tor, working. 7 bridges", pathOK.sentence)
 check("bridges off says No bridges", lookupPath(tweak(okStatus) { $0.bridges.mode = "off" }).nodes[3].caption == "No bridges")
 let pathBackup = lookupPath(oneRouteDown)
 check("a backup exit route: dashed line, attention colour, Backup: Tor exit",
@@ -690,39 +763,16 @@ let quad = lookupPath(tweak(okStatus) { $0.route = Route(id: "quad9-exit", gener
 check("a quad9 route names Quad9, via Tor exit", quad.nodes[4].label == "Quad9" && quad.nodes[4].caption == "Via Tor exit")
 check("the panel's path line", pathLine(okStatus) == "Pi-hole › Unbound › Tor › Cloudflare onion", pathLine(okStatus))
 
-// The attention list, Checks and the repairs.
-check("an ok stack has no attention rows", attentionRows(okStatus).isEmpty)
-let rowsBackup = attentionRows(oneRouteDown)
-check("a failing route is one attention row with its headline and full reason",
-      rowsBackup == [AttentionRow(id: "route:cloudflare-onion", tone: .attention, headline: "The Cloudflare onion route is not answering",
-                                  reason: "rcode NOERROR in 0 ms via tor-socat:18531 as tor.cloudflare-dns.com")], "\(rowsBackup)")
-check("a down row comes before an attention row",
-      attentionRows(tweak(okStatus) { setVerdict(&$0, "filtering", "unhealthy"); setVerdict(&$0, "runtime", "unhealthy") }).map(\.id) == ["runtime", "filtering"])
-check("the checks title counts", checksTitle(okStatus) == "15 of 15 checks passing" && checksTitle(twoBad) == "2 of 15 checks need attention")
-let groupsOK = checkGroups(okStatus)
-check("three groups, 5 + 6 + 4 passing, none expanded",
-      groupsOK.map(\.id) == ["this-computer", "services", "routes"] && groupsOK.map(\.passing) == [5, 6, 4]
-      && groupsOK.map(\.summary) == ["5 passing", "6 passing", "4 passing"] && groupsOK.allSatisfy { !$0.startsExpanded }, "\(groupsOK.map(\.summary))")
-check("the services subtitle names the proxy", groupsOK[1].subtitle == "Pi-hole, Unbound, Tor proxy (socat), container runtime")
-check("a route row shows seconds, and only the selected one is In use",
-      groupsOK[2].rows.map(\.value) == ["1.9 s", "1.0 s", "0.9 s", "1.7 s"] && groupsOK[2].rows.map(\.inUse) == [true, false, false, false],
-      "\(groupsOK[2].rows.map(\.value))")
+// The rows of the checks, and the repairs.
+let rowsOK = pageBody(okStatus, now: nowFresh).checks
 check("a raw record is `{id} · {verdict} · {ms} ms` and the reason is whole",
-      groupsOK[2].rows[0].record == "route:cloudflare-onion · healthy · 1930 ms"
-      && groupsOK[2].rows[0].reason == "rcode NOERROR in 0 ms via tor-socat:18531 as tor.cloudflare-dns.com")
-check("the runtime row says how many containers",
-      groupsOK[1].rows.first { $0.id == "runtime" }?.value == "3 containers")
-let groupsBad = checkGroups(oneRouteDown)
-check("a group with a failing check starts expanded, says 1 failing and lists it first",
-      groupsBad[2].startsExpanded && groupsBad[2].summary == "1 failing" && groupsBad[2].summaryTone == .attention
-      && groupsBad[2].rows[0].id == "route:cloudflare-onion" && groupsBad[2].rows[0].headline == "The Cloudflare onion route is not answering"
-      && !groupsBad[0].startsExpanded)
-let groupsUnclear = checkGroups(tweak(okStatus) { setVerdict(&$0, "local-cache", "indeterminate") })
-check("an indeterminate check says 1 unclear", groupsUnclear[0].summary == "1 unclear" && groupsUnclear[0].startsExpanded)
-let groupsOther = checkGroups(tweak(okStatus) { $0.obs.append(Obs(name: "new-thing", verdict: "healthy", ms: nil, reason: "fine")) })
-check("a name not in the table is under Other with its raw id",
-      groupsOther.last?.id == "other" && groupsOther.last?.rows.first?.id == "new-thing" && groupsOther.last?.rows.first?.name == "new-thing")
-check("no Other group when every name is known", !groupsOK.contains { $0.id == "other" })
+      rowsOK.first { $0.id == "route:cloudflare-onion" }.map { [$0.record, $0.reason] }
+        == ["route:cloudflare-onion · healthy · 1930 ms", "rcode NOERROR in 0 ms via tor-socat:18531 as tor.cloudflare-dns.com"])
+check("the routes say their seconds, and only the selected one is in use",
+      rowsOK.filter { $0.id.hasPrefix("route:") }.map(\.state) == ["1.9 s", "1.0 s", "0.9 s", "1.7 s"]
+      && rowsOK.filter { $0.id.hasPrefix("route:") }.map(\.inUse) == [true, false, false, false])
+let unclear = pageBody(tweak(okStatus) { setVerdict(&$0, "local-cache", "indeterminate") }, now: nowFresh).checks[0]
+check("a check without an answer comes first and says Not checked", unclear.id == "local-cache" && unclear.state == "Not checked" && unclear.tone == .attention, "\(unclear)")
 let repairs = repairRows(okStatus, now: nowFresh)
 check("the journal collapses to one line per target, newest first",
       repairs.map(\.text) == ["Moved back to the Cloudflare onion route", "Moved to the Cloudflare Tor exit route"], "\(repairs.map(\.text))")
@@ -739,11 +789,7 @@ check("restarts name the container, bridges the mode, anything else the raw targ
       repairRows(journal, now: 100).map(\.text) == ["Restarted Unbound", "weird", "Bridges turned on", "Restarted Tor proxy", "Restarted Pi-hole"],
       "\(repairRows(journal, now: 100).map(\.text))")
 check("the same target moved again after ready is a line of its own", repairRows(journal, now: 100).count == 5)
-let links = overviewLinks(okStatus, now: nowFresh)
-check("the links at level ok", links.passing == "15 of 15 checks passing"
-      && links.repair == "Last repair 1 h ago · Moved back to the Cloudflare onion route", "\(links)")
-
-// The update row, setup and the action bar.
+// The update row, Settings and the action bar.
 check("update auto is parsed", okStatus.update.auto == "loaded")
 check("an install never checked says Not checked yet",
       updateRowText(okStatus, now: nowFresh) == UpdateRowText(title: "Not checked yet", subtitle: nil, button: .check, commit: nil))
@@ -766,7 +812,9 @@ check("the build details carry the generation and the lock", buildDetails(okStat
 check("the helper row only when it is missing", !helperMissing(okStatus) && helperMissing(tweak(okStatus) { $0.helper.installed = false }))
 check("the admin row's URL has no scheme", adminSubtitle(okStatus) == "Blocklists and query log at localhost:8880/admin")
 check("the automatic-checks switch follows the schedule", autoChecksOn(okStatus) && !autoChecksOn(tweak(okStatus) { $0.controller.schedule = "stopped" })
-      && autoChecksSubtitle(tweak(okStatus) { $0.controller.mode = "shadow" }) == "Shadow mode: checks run, repairs do not.")
+      && autoChecksSubtitle(tweak(okStatus) { $0.controller.mode = "shadow" }, on: true) == "Shadow mode: checks run, repairs do not."
+      && autoChecksSubtitle(okStatus, on: true) == "Also looks for updates twice a day."
+      && autoChecksSubtitle(okStatus, on: false) == "Off. Nothing is checked or repaired, and no updates are looked for.")
 check("running titles are present tense", runningTitle("proxy-haproxy") == "Switching the Tor proxy to haproxy"
       && runningTitle("pihole-hardened") == "Switching Pi-hole to hardened" && runningTitle("restart") == "Restarting the stack")
 check("result titles use the action's own last line where the contract has one",
@@ -791,11 +839,9 @@ check("failed titles use the sentence-case button label",
       && runningTitle("update-check") == "Checking for updates" && runningTitle("failures") == "Reading recent failures")
 check("an attention verdict with nothing to blame says the last check was not clean",
       hero(tweak(okStatus) { $0.controller.verdict = "INDETERMINATE [x]" }, now: nowFresh).title == "DNS works, but the last check was not clean"
-      && hero(tweak(okStatus) { $0.controller.verdict = "INDETERMINATE [x]" }, now: nowFresh).subtitle == "The controller said INDETERMINATE [x]. Checked just now."
-      && hero(tweak(okStatus) { $0.controller.verdict = "FAIL [chain-resolves]" }, now: nowFresh).subtitle == "The lookup chain is not resolving.")
-check("the Other group subtitle and the bridges tooltip are the shared wording",
-      checkGroups(tweak(okStatus) { $0.obs.append(Obs(name: "new-thing", verdict: "healthy", ms: nil, reason: "r")) }).last?.subtitle == "Checks this version of the window does not know"
-      && bridgesTooltip(okStatus, now: nowFresh) == "Bridges have not been refreshed yet")
+      && hero(tweak(okStatus) { $0.controller.verdict = "INDETERMINATE [x]" }, now: nowFresh).subtitle == "The controller said INDETERMINATE [x]. Checked just now.")
+check("the bridges tooltip is the shared wording",
+      bridgesTooltip(okStatus, now: nowFresh) == "Bridges have not been refreshed yet")
 check("the version row names its commit for monospace", versionRowParts(updateStatus).commit == "4b5432d1e0a9" && versionRowParts(okStatus).commit == nil)
 let paneRun = runFake("restart", exit: 3).run
 check("each pane line has a kind: the command, stderr in its own, the outcome last",
@@ -806,21 +852,16 @@ check("the dialog title and body of a switch (spec 9)",
       && StackChoice.pihole.dialogTitle("hardened") == "Switch Pi-hole to hardened?"
       && StackChoice.dialogBody.hasSuffix("The running stack stays if anything fails."))
 
-// SPEC 13: with status-installed Overview says no "healthy", no "generation" and no 16-hex string
-// (all of that is behind Checks, on demand).
+// The page of a healthy stack says no "healthy", no "generation" and no
+// 16-hex string: all of that is in a check's row, on demand.
 do {
-    let h = hero(okStatus, now: nowFresh)
-    let l = overviewLinks(okStatus, now: nowFresh)
-    let u = updateRowText(okStatus, now: nowFresh)
-    let text = ([h.title, h.subtitle, h.brief, lookupPath(okStatus).sentence, lookupPath(okStatus).footer, bridgesSubtitle(on: true),
-                 adminSubtitle(okStatus), u.title, u.subtitle ?? "", l.passing, l.repair ?? "", pathLine(okStatus)]
-                + attentionRows(okStatus).map(\.headline)).joined(separator: "\n")
-    check("Overview says no 'healthy' and no 'generation'", !text.lowercased().contains("healthy") && !text.lowercased().contains("generation"), text)
-    check("Overview shows no 16-hex string", text.range(of: "[0-9a-f]{16}", options: .regularExpression) == nil, text)
-    check("Overview has five ok nodes (the computer neutral), three control rows' worth of text and two links",
-          lookupPath(okStatus).nodes.count == 5 && l.repair != nil && !l.passing.isEmpty && !adminSubtitle(okStatus).isEmpty)
-    check("the raw record, with the id and the verdict, is on demand in Checks",
-          checkGroups(okStatus).flatMap(\.rows).contains { $0.record.contains("healthy") && $0.reason.contains("generation") })
+    let b = pageBody(okStatus, now: nowFresh)
+    let text = [b.header.title, b.header.subtitle, b.header.brief, b.path.sentence, b.path.footer, bridgesSubtitle(on: true),
+                autoChecksSubtitle(okStatus, on: true), adminSubtitle(okStatus), b.lastRepairTitle, b.lastRepairText, pathLine(okStatus)].joined(separator: "\n")
+    check("the page says no 'healthy' and no 'generation'", !text.lowercased().contains("healthy") && !text.lowercased().contains("generation"), text)
+    check("the page shows no 16-hex string", text.range(of: "[0-9a-f]{16}", options: .regularExpression) == nil, text)
+    check("the raw record, with the id and the verdict, is on demand in the check's row",
+          b.checks.contains { $0.record.contains("healthy") && $0.reason.contains("generation") })
 }
 
 // The menu-bar app: a panel in place of the menu, with the quit guard and the bundle watch kept.

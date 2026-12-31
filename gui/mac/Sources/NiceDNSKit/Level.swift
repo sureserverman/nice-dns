@@ -6,14 +6,14 @@
 import Foundation
 
 /// How the stack is doing, first match wins:
-/// `error` (the status cannot be read), `notInstalled`, `waiting` (`controller
-/// stale never`: no pass yet), `stale` (a number of seconds or `future`),
+/// `error` (the status cannot be read), `notInstalled`, `held` (an install, a
+/// restart or another change runs), `waiting` (`controller stale never`: no pass yet), `stale` (a number of seconds or `future`),
 /// `down` (a check whose level when unhealthy is down, the verdict naming
 /// `chain-resolves`, or every route unhealthy), `attention` (any other check
 /// that is not healthy, a verdict that is not OK, or a file that cannot be
 /// read) and `ok`.
 public enum Level: String, CaseIterable, Equatable {
-    case error, notInstalled, waiting, stale, down, attention, ok
+    case error, notInstalled, held, waiting, stale, down, attention, ok
 
     public static func of(_ view: StatusView) -> Level {
         switch view {
@@ -24,6 +24,7 @@ public enum Level: String, CaseIterable, Equatable {
     }
 
     public static func of(_ s: Status) -> Level {
+        if s.controller.held != nil { return .held }
         // A missing or unreadable `stale` row is not read as stale.
         switch s.controller.stale {
         case .never?: return .waiting
@@ -43,6 +44,23 @@ public enum Level: String, CaseIterable, Equatable {
         return .ok
     }
 
+    /// The level the window, the panel and the glyph show. A check that fails
+    /// while the card says DNS works does not make it "down".
+    public static func shown(_ s: Status) -> Level {
+        let level = of(s)
+        return level == .down && problem(s, now: 0)?.down == false ? .attention : level
+    }
+
+    public static func shown(_ view: StatusView) -> Level {
+        switch view {
+        case .installed(let s), .unreadable(let s): return shown(s)
+        case .error, .notInstalled: return of(view)
+        }
+    }
+
+    /// The results shown are from before now, so nothing is drawn as working.
+    public var oldResults: Bool { [.held, .waiting, .stale].contains(self) }
+
     /// Whether `name` is in the bracketed names of a `FAIL [a b]` or
     /// `INDETERMINATE [a b]` verdict (the part after ` indeterminate=(` does not count).
     static func verdictNames(_ name: String, _ verdict: String?) -> Bool {
@@ -55,7 +73,7 @@ public enum Level: String, CaseIterable, Equatable {
     public var heroSymbol: String {
         switch self {
         case .ok: return "checkmark.shield"
-        case .attention, .stale: return "exclamationmark.triangle"
+        case .attention, .stale, .held: return "exclamationmark.triangle"
         case .down, .error: return "exclamationmark.shield"
         case .waiting, .notInstalled: return "shield"
         }
@@ -66,7 +84,7 @@ public enum Level: String, CaseIterable, Equatable {
     public var menuSymbol: String {
         switch self {
         case .ok: return "checkmark.shield.fill"
-        case .attention, .stale: return "exclamationmark.shield.fill"
+        case .attention, .stale, .held: return "exclamationmark.shield.fill"
         case .down, .error: return "xmark.shield.fill"
         case .notInstalled: return "shield.slash"
         case .waiting: return "shield"
@@ -82,6 +100,7 @@ public enum Level: String, CaseIterable, Equatable {
         case .ok: return "protected"
         case .attention: return "needs attention"
         case .stale: return "out of date"
+        case .held: return "being changed"
         case .down: return "down"
         case .error: return "unreadable"
         case .notInstalled: return "not installed"
@@ -93,7 +112,7 @@ public enum Level: String, CaseIterable, Equatable {
     public var tone: Tone {
         switch self {
         case .ok: return .ok
-        case .attention, .stale: return .attention
+        case .attention, .stale, .held: return .attention
         case .down, .error: return .down
         case .notInstalled, .waiting: return .neutral
         }
