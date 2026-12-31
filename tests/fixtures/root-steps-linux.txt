@@ -4,7 +4,7 @@ sudo bash <W>/src/nice-dns/deb/custom-dns-deb check
 sudo tee /etc/apt/preferences.d/podman-ppa
 sudo apt-get update -q
 sudo apt-get install -yq --fix-broken
-sudo apt-get install -yq --no-install-recommends git podman netavark aardvark-dns catatonit bind9-dnsutils
+sudo apt-get install -yq --no-install-recommends git podman uidmap passt netavark aardvark-dns catatonit bind9-dnsutils
 sudo tee /etc/apparmor.d/usr.bin.passt
 sudo apparmor_parser -r --skip-cache /etc/apparmor.d/usr.bin.passt
 sudo tee <W>/root/etc/sysctl.d/99-podman-privileged-ports.conf
@@ -57,7 +57,7 @@ sudo bash <W>/src/nice-dns/deb/custom-dns-deb check
 sudo tee /etc/apt/preferences.d/podman-ppa
 sudo apt-get update -q
 sudo apt-get install -yq --fix-broken
-sudo apt-get install -yq --no-install-recommends git podman netavark aardvark-dns catatonit bind9-dnsutils
+sudo apt-get install -yq --no-install-recommends git podman uidmap passt netavark aardvark-dns catatonit bind9-dnsutils
 sudo tee /etc/apparmor.d/usr.bin.passt
 sudo apparmor_parser -r --skip-cache /etc/apparmor.d/usr.bin.passt
 sudo tee <W>/root/etc/sysctl.d/99-podman-privileged-ports.conf
@@ -115,7 +115,7 @@ sudo bash <W>/src/nice-dns/deb/custom-dns-deb check
 sudo tee /etc/apt/preferences.d/podman-ppa
 sudo apt-get update -q
 sudo apt-get install -yq --fix-broken
-sudo apt-get install -yq --no-install-recommends git podman netavark aardvark-dns catatonit bind9-dnsutils
+sudo apt-get install -yq --no-install-recommends git podman uidmap passt netavark aardvark-dns catatonit bind9-dnsutils
 sudo tee /etc/apparmor.d/usr.bin.passt
 sudo apparmor_parser -r --skip-cache /etc/apparmor.d/usr.bin.passt
 sudo tee <W>/root/etc/sysctl.d/99-podman-privileged-ports.conf

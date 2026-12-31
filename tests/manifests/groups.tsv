@@ -38,6 +38,7 @@ integration	installers-interaction	tests/integration/installers-interaction.sh	l
 integration	installers-persistence	tests/integration/installers-persistence.sh	local
 integration	install-steps	tests/integration/install-steps.sh	local
 integration	nice-dns-cli	tests/integration/nice-dns-cli.sh	local
+integration	ui-choice	tests/integration/ui-choice.sh	local
 integration	deployment-security	tests/integration/deployment-security.sh	local
 integration	lifecycle-transitions	tests/integration/lifecycle-transitions.sh	local
 live	install-lifecycle	tests/live/install-lifecycle.sh	live
@@ -46,6 +47,7 @@ live	install-hardened	tests/live/install-hardened.sh	live
 live	installers-receipt	tests/live/installers-receipt.sh	live
 live	helper-install	tests/live/helper-install.sh	live
 live	gui-linux	tests/live/gui-linux.sh	live
+live	ui-headless	tests/live/ui-headless.sh	live
 live	gui-mac	tests/live/gui-mac.sh	live
 integration	route-mount	tests/integration/route-mount.sh	local
 live	route-apply	tests/live/route-apply.sh	live
@@ -72,3 +74,4 @@ live	switch-autocheck	tests/live/switch-autocheck.sh	live
 integration	switch-autocheck-dryrun	tests/integration/switch-autocheck-dryrun.sh	local
 live	transport-live	tests/live/transport-live.sh	live
 integration	transport-live-dryrun	tests/integration/transport-live-dryrun.sh	local
+unit	tui-static	tests/unit/tui-static.sh	local

@@ -70,6 +70,14 @@ l="$me"; for a in "$@"; do l="$l $a"; done
 # brew's offline mode is part of what an install asks for: log it.
 [ "$me" = brew ] && [ "${HOMEBREW_NO_AUTO_UPDATE:-}" = 1 ] && l="HOMEBREW_NO_AUTO_UPDATE=1 $l"
 printf '%s\n' "$l" >>"$FAKE_LOG"
+# $FAKE/apt_stale: package lists without podman, until an update that follows
+# the refused install (one before it is the PPA repair's, on a host with it).
+if [ -f "$FAKE/apt_stale" ]; then
+  case "$l" in
+    "sudo apt-get update"*) [ ! -s "$FAKE/apt_stale" ] || rm -f "$FAKE/apt_stale" ;;
+    "sudo apt-get install"*" podman "*) echo refused >"$FAKE/apt_stale"; echo "E: Unable to locate package podman" >&2; exit 100 ;;
+  esac
+fi
 # Switchable failure: a line of $FAKE/fail is an ERE matched against the call.
 if [ -s "$FAKE/fail" ] && printf '%s\n' "$l" | grep -Eq -f "$FAKE/fail"; then
   echo "$me: injected failure" >&2; exit 1
@@ -224,7 +232,11 @@ case "$me" in
     esac
     case "$1" in
       ps) cat "$FAKE/podman_ps" 2>/dev/null ;;
-      --version) echo "podman version 5.8.1" ;;
+      --version)
+        # $FAKE/podman_version: the version before the PPA's is installed.
+        if [ -s "$FAKE/podman_version" ] && ! grep -q '^sudo apt-get install .* podman crun' "$FAKE_LOG"; then
+          echo "podman version $(cat "$FAKE/podman_version")"
+        else echo "podman version 5.8.1"; fi ;;
       info) echo "1.14.0" ;;
       build) shift; do_build "$@" ;;
       pull) pull_trouble "$2" podman || exit 125; img_has "$2" || img_add "$2" "$(new_id)" ;;
@@ -652,6 +664,9 @@ ip_env() {
   IP_TREE="$IP_W/src/nice-dns" IP_HOME="$IP_W/home" IP_BIN="$IP_W/bin"
   FAKE="$IP_W/fake" FAKE_LOG="$IP_W/fake/calls.log"
   mkdir -p "$FAKE" "$IP_HOME" "$IP_W/tmp"
+  # /usr/share as the UI's detection reads it (ND_INST_SHARE): a desktop.
+  IP_SHARE="$IP_W/share"
+  mkdir -p "$IP_SHARE/xsessions"; : >"$IP_SHARE/xsessions/x.desktop"
   : >"$FAKE_LOG"
   ip_tree "$IP_TREE"
   ip_tree "$FAKE/upstream"
@@ -680,7 +695,7 @@ ip_run() {
   IP_OUT="$(cd "$cwd" && env -i HOME="$IP_HOME" USER=tester LOGNAME=tester PATH="${IP_PATH_EXTRA:+$IP_PATH_EXTRA:}$IP_BIN" \
     TMPDIR="$IP_W/tmp" XDG_STATE_HOME="$IP_HOME/.local/state" XDG_CONFIG_HOME="$IP_HOME/.config" XDG_DATA_HOME="${IP_XDG_DATA_HOME:-}" \
     XDG_RUNTIME_DIR="$IP_W/run" FAKE="$FAKE" FAKE_LOG="$FAKE_LOG" FAKE_UNAME="$IP_UNAME" FAKE_ARCH="$IP_ARCH" \
-    ND_INST_ETC="$IP_W/etc" ND_INST_SUDO_KEEPALIVE=0 ND_INST_REQUIRE_SIGNATURES="${ND_INST_REQUIRE_SIGNATURES:-}" FAKE_ROOT="${FAKE_ROOT:-}" ND_INST_ROOT="${FAKE_ROOT:-}" ND_PERSIST_ROOT="${ND_PERSIST_ROOT:-}" ND_INST_HELPER_STAGED="${ND_INST_HELPER_STAGED:-}" ND_INST_ROOT_OWNER="${ND_INST_ROOT_OWNER:-}" ND_INST_BREW_DIRS="${ND_INST_BREW_DIRS:-$IP_W/no-brew}" bash "$@" 2>&1 </dev/null)"
+    ND_INST_ETC="$IP_W/etc" ND_INST_SHARE="$IP_SHARE" NICE_DNS_UI="${IP_UI:-}" ND_INST_SUDO_KEEPALIVE=0 ND_INST_REQUIRE_SIGNATURES="${ND_INST_REQUIRE_SIGNATURES:-}" FAKE_ROOT="${FAKE_ROOT:-}" ND_INST_ROOT="${FAKE_ROOT:-}" ND_PERSIST_ROOT="${ND_PERSIST_ROOT:-}" ND_INST_HELPER_STAGED="${ND_INST_HELPER_STAGED:-}" ND_INST_ROOT_OWNER="${ND_INST_ROOT_OWNER:-}" ND_INST_BREW_DIRS="${ND_INST_BREW_DIRS:-$IP_W/no-brew}" bash "$@" 2>&1 </dev/null)"
   IP_RC=$?
 }
 ip_install() { ip_run "$IP_TREE/$1.sh" "${@:2}"; }

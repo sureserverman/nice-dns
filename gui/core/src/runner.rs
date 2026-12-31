@@ -51,13 +51,21 @@ pub fn spawn<S: AsRef<str>>(argv: &[S]) -> io::Result<Receiver<Event>> {
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
-    let mut child = Command::new(program.as_ref())
-        .args(args.iter().map(AsRef::as_ref))
-        .stdin(Stdio::null())
+    let mut cmd = Command::new(program.as_ref());
+    cmd.args(args.iter().map(AsRef::as_ref)).stdin(Stdio::null());
+    spawn_command(cmd)
+}
+
+/// [`spawn`] for a command the caller has set up, its stdin included: the
+/// terminal UI gives it a terminal.
+pub fn spawn_command(mut cmd: Command) -> io::Result<Receiver<Event>> {
+    let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", program.as_ref())))?;
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", cmd.get_program().to_string_lossy())))?;
+    // It may hold the caller's side of a terminal.
+    drop(cmd);
 
     let (tx, rx) = mpsc::channel();
     let out = child.stdout.take().map(|p| pump(p, Stream::Stdout, tx.clone()));

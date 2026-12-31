@@ -1,0 +1,21 @@
+[package]
+name = "nice-dns-tui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Terminal UI for nice-dns on Linux; reads only the nice-dns command contract"
+publish = false
+
+[lib]
+name = "nice_dns_tui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nice-dns-tui"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+nice-dns-core = { path = "../core" }
+crossterm = "0.29"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }

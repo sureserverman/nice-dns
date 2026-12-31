@@ -150,6 +150,39 @@ EOF
   done
 }
 
+# A new Ubuntu Server's package lists lack `universe`, where podman is, until
+# someone refreshes them (live 2026-12-31).
+t_old_package_lists_are_refreshed_once() {
+  (
+    ip_env install-deb
+    ip_run "$IP_TREE/install-deb.sh"
+    assert_rc 0 "$IP_RC" "good lists: $IP_OUT"
+    assert_eq 1 "$(grep -c '^sudo apt-get install .* git podman ' "$FAKE_LOG")" "good lists: asked once"
+    assert_eq 0 "$(printf '%s\n' "$IP_OUT" | grep -c 'Refreshing the package lists')" "good lists: no refresh"
+  ) || exit 1
+  ip_env install-deb
+  : >"$FAKE/apt_stale"
+  ip_run "$IP_TREE/install-deb.sh"
+  assert_rc 0 "$IP_RC" "old lists: the install goes on: $IP_OUT"
+  assert_eq "install update install" "$(sed -n '/^sudo apt-get install .* git podman /,$p' "$FAKE_LOG" | grep -oE '^sudo apt-get (install|update)' | cut -d' ' -f3 | head -n 3 | paste -sd' ' -)" "it refreshes, then asks again"
+  assert_match 'Refreshing the package lists' "$IP_OUT" "and says so"
+}
+
+# What rootless Podman needs and a server without a desktop lacks. apt also
+# refuses the PPA's podman unless its new dependencies are named, since the
+# step before removed the old ones by force (live 2026-12-31).
+t_a_server_gets_what_rootless_podman_needs() {
+  local l p
+  ip_env install-deb
+  printf '4.9.3\n' >"$FAKE/podman_version"
+  ip_run "$IP_TREE/install-deb.sh"
+  l="$(grep -E '^sudo apt-get install .* git podman ' "$FAKE_LOG" | head -n 1) "
+  for p in uidmap passt; do assert_match " $p " "$l" "the base packages name $p"; done
+  l="$(grep -E '^sudo apt-get install .* podman crun' "$FAKE_LOG" | head -n 1) "
+  assert_ne " " "$l" "an old podman is upgraded: $IP_OUT"
+  for p in containers-common uidmap passt; do assert_match " $p " "$l" "the upgrade names $p"; done
+}
+
 t_prepare_manifest_is_owned_and_complete() {
   local ep
   ip_select

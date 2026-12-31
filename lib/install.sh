@@ -292,6 +292,68 @@ _nd_inst_step() {
   esac
 }
 
+# Which UI this machine gets (terminal UI plan, ARCH-03): the owner's choice,
+# auto|window|terminal|none, is NICE_DNS_UI (`nice-dns ... --ui`, or set on the
+# README's line). Without one the running install's record answers, so a
+# switch, an update and a reinstall keep it; a record from before it means
+# auto. auto looks for a desktop: a session file in /usr/share/xsessions or
+# /usr/share/wayland-sessions (Ubuntu Server reports graphical.target with no
+# desktop, so the systemd target says nothing). ND_INST_SHARE is /usr/share
+# for the fixture tests. macOS has only the window.
+_nd_inst_ui_known() {
+  case "$ND_INST_PLATFORM:$1" in *:auto|*:window|linux:terminal|linux:none) return 0 ;; esac
+  return 1
+}
+
+_nd_inst_desktop() {
+  local d f
+  d="${ND_INST_SHARE:-${ND_INST_ROOT:-}/usr/share}"
+  for f in "$d"/xsessions/*.desktop "$d"/wayland-sessions/*.desktop; do
+    [ ! -f "$f" ] || return 0
+  done
+  return 1
+}
+
+# _nd_inst_ui_choose: sets ND_INST_UI, the choice as it is recorded, and
+# ND_INST_UI_PICK, the UI this install publishes. After ND_INST_PREV is read.
+_nd_inst_ui_choose() {
+  local m="$ND_INST_STATE/generations/$ND_INST_PREV/prepare.tsv" why
+  ND_INST_UI="${NICE_DNS_UI:-}"
+  if [ -z "$ND_INST_UI" ] && [ "$ND_INST_PREV" != none ]; then
+    ND_INST_UI="$(awk -F '\t' '$1 == "ui" { print $2; exit }' "$m" 2>/dev/null)" || ND_INST_UI=""
+  fi
+  _nd_inst_ui_known "$ND_INST_UI" || ND_INST_UI=auto
+  ND_INST_UI_PICK="$ND_INST_UI" why="chosen with --ui $ND_INST_UI"
+  if [ "$ND_INST_UI" = auto ]; then
+    if [ "$ND_INST_PLATFORM" != linux ]; then
+      ND_INST_UI_PICK=window why="the one macOS has"
+    elif _nd_inst_desktop; then
+      ND_INST_UI_PICK=window why="this machine has a desktop"
+    else
+      ND_INST_UI_PICK=terminal why="this machine has no desktop"
+    fi
+  fi
+  case "$ND_INST_UI_PICK" in
+    window) echo "  UI: the window ($why)" ;;
+    terminal) echo "  UI: the terminal UI ($why)" ;;
+    none) echo "  UI: none ($why)" ;;
+  esac
+}
+
+# _nd_inst_ui_installed: window, terminal or none, the program that is there.
+_nd_inst_ui_installed() {
+  local d
+  if [ "$ND_INST_PLATFORM" != linux ]; then
+    if [ -d "$(_nd_inst_gui_app)" ]; then echo window; else echo none; fi
+    return 0
+  fi
+  for d in "$HOME/.local/bin" "$(_nd_inst_command_fallback_dir)"; do
+    if [ -x "$d/nice-dns-gui" ]; then echo window; return 0; fi
+    if [ -x "$d/nice-dns-tui" ]; then echo terminal; return 0; fi
+  done
+  echo none
+}
+
 # nd_install_begin <linux|macos> <entrypoint> <standard|hardened> <variant> <branch>:
 # records the staged source, allocates the generation and writes its manifest.
 nd_install_begin() {
@@ -299,6 +361,12 @@ nd_install_begin() {
   case "$ND_INST_PLATFORM" in linux|macos) ;; *) _nd_inst_err "unknown platform '$1'"; return 1 ;; esac
   case "$ND_INST_PIHOLE" in standard|hardened) ;; *) _nd_inst_err "unknown pihole '$3'"; return 1 ;; esac
   case "$ND_INST_VARIANT" in haproxy|socat) ;; *) _nd_inst_err "unknown variant '$4'"; return 1 ;; esac
+  # A usage error, as the command's --ui: exit 2, nothing changed.
+  if [ -n "${NICE_DNS_UI:-}" ] && ! _nd_inst_ui_known "$NICE_DNS_UI"; then
+    if [ "$ND_INST_PLATFORM" = linux ]; then _nd_inst_err "NICE_DNS_UI takes auto, window, terminal or none, not '$NICE_DNS_UI'"
+    else _nd_inst_err "NICE_DNS_UI takes auto or window on macOS, not '$NICE_DNS_UI'"; fi
+    return 2
+  fi
   case "${ND_INST_ORIGIN:-}" in checkout|clone) ;; *) _nd_inst_err "the source tree was not staged"; return 1 ;; esac
   [ -d "${ND_INST_SRC:-}" ] || { _nd_inst_err "no source tree at '${ND_INST_SRC:-}'"; return 1; }
   ND_INST_TREE="$ND_INST_SRC"
@@ -366,6 +434,12 @@ nd_install_begin() {
     _nd_inst_manifest_row "$ND_INST_MANIFEST" rollback "$ND_INST_PREV" "$rb" || return 1
   fi
   echo "▸ Preparing generation $ND_INST_GEN (source $ND_INST_ORIGIN, commit $ND_INST_COMMIT; previous $ND_INST_PREV, rollback $rb)"
+  _nd_inst_ui_choose
+  _nd_inst_manifest_row "$ND_INST_MANIFEST" ui "$ND_INST_UI" || return 1
+  if [ "$ND_INST_UI_PICK" != window ]; then
+    export ND_ROOT_SUDO_ONLY=1
+    return 0
+  fi
   # One process runs every pkexec of this install, so polkit asks once
   # (lib/root.sh, OD-11). It is started here, by the entrypoint's own shell.
   [ "$ND_INST_PLATFORM" != linux ] || nd_root_runner_start || true
@@ -633,7 +707,8 @@ nd_install_finish() {
   fi
   ND_INST_HELPER_REPLACED=0
   rm -f "$d/previous-helper"
-  _nd_inst_publish_gui
+  _nd_inst_publish_ui
+  _nd_inst_manifest_row "$ND_INST_MANIFEST" ui_installed "$(_nd_inst_ui_installed)" || true
   _nd_inst_prune
   _nd_inst_sudo_keepalive_stop
   nd_root_runner_stop
@@ -821,6 +896,12 @@ nd_install_command_notice() {
   fi
   d="$(_nd_inst_command_dir)" || return 0
   [ -x "$d/nice-dns" ] || return 0
+  if [ -n "${ND_INST_TUI_BIN:-}" ]; then
+    case ":$PATH:" in
+      *":$d:"*) echo "The nice-dns terminal UI is installed. Open it with: nice-dns ui" ;;
+      *) echo "The nice-dns terminal UI is installed. Open it with: $d/nice-dns ui" ;;
+    esac
+  fi
   # shellcheck disable=SC2016  # $PATH is text for the reader's profile
   case ":$PATH:" in
     *":$d:"*) echo "Manage the stack with: nice-dns install|uninstall|reinstall|restart" ;;
@@ -832,6 +913,7 @@ _nd_inst_command_remove() {
   local dst
   # The GUI first: its files sit beside the kept source.
   _nd_inst_gui_remove
+  _nd_inst_tui_remove
   rm -f "$HOME/.local/bin/nice-dns" "$(_nd_inst_command_fallback_dir)/nice-dns"
   dst="$(_nd_inst_source_dir)"
   rm -rf "${dst:?}" "$(dirname "$dst")"/.source.*
@@ -1626,12 +1708,19 @@ _nd_inst_hardened_base() {
 # AppArmor, sysctl, subuid/subgid, cgroup delegation and linger. None of it
 # interrupts the running stack or host DNS.
 nd_install_linux_host_prereqs() {
-  # The helper first, so a run without a terminal takes every later root step
-  # through the version this tree expects.
-  nd_install_helper deb || return 1
-  # The GUI's release asset (Sub-plan 6 Task 2.1), published only when the
-  # whole install succeeds.
-  _nd_inst_stage_gui || return 1
+  # The UI's release asset, published only when the whole install succeeds:
+  # the window's (Sub-plan 6 Task 2.1) with the helper it needs, or the
+  # terminal UI's, which takes its root steps through sudo and needs none
+  # (DEC-036).
+  if [ "$ND_INST_UI_PICK" = window ]; then
+    # The helper first, so a run without a terminal takes every later root
+    # step through the version this tree expects.
+    nd_install_helper deb || return 1
+    _nd_inst_stage_gui || return 1
+  else
+    _nd_inst_stage_tui || return 1
+    _nd_inst_manifest_row "$ND_INST_MANIFEST" helper absent || return 1
+  fi
   # The podman PPA's priority pin, a half-configured PPA repaired, and the
   # base packages (deb/root-ops host-packages says why each one).
   nd_root_deb host-packages
@@ -1778,7 +1867,7 @@ _nd_inst_assets_check() {
   bad="$(awk -F '\t' '
     NR == 1 || /^#/ || NF == 0 { next }
     $1 == "release" && NF == 2 && ($2 == "none" || $2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) { rel++; next }
-    $1 == "asset" && NF == 6 && ($2 == "helper" || $2 == "gui") && ($3 == "linux" || $3 == "macos") && ($4 == "amd64" || $4 == "arm64") \
+    $1 == "asset" && NF == 6 && ($2 == "helper" || $2 == "gui" || ($2 == "tui" && $3 == "linux")) && ($3 == "linux" || $3 == "macos") && ($4 == "amd64" || $4 == "arm64") \
       && index($5, "https://github.com/sureserverman/nice-dns/releases/download/v") == 1 && $5 !~ /[^A-Za-z0-9._\/:-]/ && $5 !~ /\.\./ \
       && length($6) == 64 && $6 !~ /[^0-9a-f]/ { k = $2 " " $3 "/" $4; if (k in seen) { print FNR ": a second " $2 " asset for " $3 "/" $4; next } seen[k] = 1; next }
     { print FNR ": " $0 }
@@ -2278,6 +2367,110 @@ _nd_inst_gui_remove() {
   rm -rf "${dir:?}" "$(dirname "$dir")"/.gui.*
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$(dirname "$desk")" >/dev/null 2>&1 || true; fi
   _nd_inst_gui_icon_cache "$(dirname "$(dirname "$(dirname "$(_nd_inst_gui_icon)")")")"
+}
+
+# ─────────── the terminal UI (terminal UI plan, Stage 2) ───────────
+# The release asset nice-dns-tui-linux-<arch> (release/assets.lock row
+# `asset tui linux <arch> <url> <sha256>`) is one static program. Preparation
+# downloads it into the generation and keeps it only when its sha256 is the
+# lock's; a fully successful install puts it beside the command. As with the
+# GUI, an install without it goes on and says so, now and in its last lines.
+ND_INST_TUI_MISSING="the terminal UI is not installed; nice-dns reinstall with network adds it"
+
+_nd_inst_tui_staged() { printf '%s\n' "$ND_INST_STATE/generations/$ND_INST_GEN/nice-dns-tui"; }
+
+# _nd_inst_stage_tui: preparation (release/bootstrap.tsv `tui-asset`); with
+# the UI `none` it only checks the lock.
+_nd_inst_stage_tui() {
+  local lock="$ND_INST_TREE/release/assets.lock" arch row url sha dst rc got
+  ND_INST_GUI_NOTE=""
+  _nd_inst_assets_check "$lock" || return 1
+  [ "$ND_INST_UI_PICK" = terminal ] || return 0
+  arch="$(_nd_inst_asset_arch)"
+  row="$(awk -F '\t' -v a="$arch" '$1 == "asset" && $2 == "tui" && $3 == "linux" && $4 == a { print $5 "\t" $6; exit }' "$lock")"
+  if [ -z "$row" ]; then
+    _nd_inst_gui_note "No nice-dns-tui release asset for linux/${arch:-$(uname -m)} in release/assets.lock" "the terminal UI is not installed"
+    return 0
+  fi
+  url="${row%%"$ND_INST_TAB"*}" sha="${row#*"$ND_INST_TAB"}"
+  dst="$(_nd_inst_tui_staged)"
+  rm -f "$dst" "$dst.part"
+  echo "▸ Fetching nice-dns-tui (linux/$arch)"
+  rc=0
+  _nd_inst_fetch_asset "$url" "$dst.part" || rc=$?
+  if [ "$rc" != 0 ]; then
+    _nd_inst_gui_note "The nice-dns-tui download failed (curl exit $rc)" "$ND_INST_TUI_MISSING${ND_INST_FETCH_WHY:+. Last try: $ND_INST_FETCH_WHY}"
+    return 0
+  fi
+  got="$(health_sha_file "$dst.part")" || got=""
+  if [ "$got" != "$sha" ]; then
+    rm -f "$dst.part"
+    _nd_inst_gui_note "The nice-dns-tui download's sha256 is not the one release/assets.lock pins; it was not installed" "$ND_INST_TUI_MISSING"
+    return 0
+  fi
+  mv -f "$dst.part" "$dst"
+}
+
+# _nd_inst_publish_tui: the staged program beside the command, by rename, once
+# it has answered --version here. Sets ND_INST_TUI_BIN; every failure leaves
+# what was there and says so.
+_nd_inst_publish_tui() {
+  local src d new v rc to=""
+  ND_INST_TUI_BIN=""
+  src="$(_nd_inst_tui_staged)"
+  [ -f "$src" ] || return 0
+  d="$(_nd_inst_command_dir)" || { _nd_inst_gui_note "No directory for the nice-dns-tui program" "the terminal UI is not installed"; return 0; }
+  new="$d/.nice-dns-tui.new.$$"
+  if ! { cp "$src" "$new" && chmod 755 "$new"; }; then
+    rm -f "$new"
+    _nd_inst_gui_note "Could not write nice-dns-tui under $d" "the terminal UI is not installed"
+    return 0
+  fi
+  command -v timeout >/dev/null 2>&1 && to="timeout 20"
+  rc=0; v="$($to "$new" --version 2>&1)" || rc=$?
+  v="${v%%"$ND_INST_NL"*}"
+  case "$rc:$v" in
+    "0:nice-dns-tui "*) ;;
+    *)
+      rm -f "$new"
+      _nd_inst_gui_note "nice-dns-tui does not start on this host (${v:-no output}; exit $rc)" "the terminal UI is not installed"
+      return 0 ;;
+  esac
+  if ! mv -f "$new" "$d/nice-dns-tui"; then
+    rm -f "$new"
+    _nd_inst_gui_note "Could not replace $d/nice-dns-tui" "the terminal UI is not installed"
+    return 0
+  fi
+  rm -f "$src"
+  ND_INST_TUI_BIN="$d/nice-dns-tui"
+}
+
+_nd_inst_tui_remove() {
+  [ "$ND_INST_PLATFORM" = linux ] || return 0
+  rm -f "$HOME/.local/bin/nice-dns-tui" "$(_nd_inst_command_fallback_dir)/nice-dns-tui"
+}
+
+# _nd_inst_publish_ui: the UI this machine gets, then the other one goes. A UI
+# that could not be published leaves the earlier one, so a machine that had a
+# UI keeps one. The helper is there for the window alone (DEC-036) and goes
+# with it, last.
+_nd_inst_publish_ui() {
+  local h="${ND_INST_ROOT:-}$ND_ROOT_HELPER_DEB"
+  case "$ND_INST_UI_PICK" in
+    window)
+      _nd_inst_publish_gui
+      [ -z "${ND_INST_GUI_BIN:-}" ] || _nd_inst_tui_remove
+      return 0 ;;
+    terminal)
+      _nd_inst_publish_tui
+      [ -n "$ND_INST_TUI_BIN" ] || return 0 ;;
+    none) _nd_inst_tui_remove ;;
+  esac
+  if [ -e "$(_nd_inst_gui_dir)" ] || [ "$(_nd_inst_ui_installed)" = window ]; then _nd_inst_gui_remove; fi
+  if [ -e "$h" ] && ! nd_root_deb remove-helper; then
+    ND_INST_HELPER_NOTE="! nice-dns-helper could not be removed (see above); the next install or nice-dns uninstall removes it."
+    echo "$ND_INST_HELPER_NOTE" >&2
+  fi
 }
 
 # nd_install_linux_prepare_images: builds unbound and pi-hole (and the hardened

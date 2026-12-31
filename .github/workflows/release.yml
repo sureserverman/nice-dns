@@ -1,6 +1,7 @@
 # Release (Sub-plan 5 Task 2.4): on a v* tag, builds gui/helper
 # (nice-dns-helper) for each platform an install fetches it for, and the
 # Linux GUI gui/linux (Sub-plan 6 Task 2.1) as nice-dns-gui-linux-<arch>.tar.gz,
+# the terminal UI gui/tui as the static program nice-dns-tui-linux-<arch>,
 # and the macOS menu-bar app gui/mac (Sub-plan 7 Task 2.1) as
 # nice-dns-gui-macos-arm64.zip, writes each asset's .sha256, and attaches them
 # all to the GitHub release of that tag.
@@ -59,7 +60,8 @@ jobs:
   build-gui:
     # The Linux GUI (Sub-plan 6 Task 2.1): gui/linux built on the runner's
     # Ubuntu 24.04 GTK 4.14 and libadwaita 1.5, then packed with its launcher
-    # and icon into nice-dns-gui-linux-<arch>.tar.gz.
+    # and icon into nice-dns-gui-linux-<arch>.tar.gz. The same job builds the
+    # terminal UI, gui/tui, as nice-dns-tui-linux-<arch>.
     name: build ${{ matrix.asset }}
     strategy:
       fail-fast: true
@@ -84,7 +86,7 @@ jobs:
       - name: Toolchain
         run: cargo --version && rustc --version
       - name: Test
-        run: cargo test --locked --manifest-path gui/Cargo.toml -p nice-dns-core -p nice-dns-gui
+        run: cargo test --locked --manifest-path gui/Cargo.toml -p nice-dns-core -p nice-dns-gui -p nice-dns-tui
       - name: Build
         env:
           ASSET: ${{ matrix.asset }}
@@ -101,6 +103,24 @@ jobs:
           cd dist
           sha256sum "$ASSET.tar.gz" >"$ASSET.tar.gz.sha256"
           cat "$ASSET.tar.gz.sha256"
+      - name: Build the terminal UI
+        # One static program for any Linux host (tests/unit/tui-static.sh
+        # builds it the same way). --target keeps crt-static away from the
+        # build scripts and macros, which run here.
+        env:
+          ASSET: ${{ matrix.asset }}
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          set -o pipefail
+          tui="nice-dns-tui-linux-${ASSET##*-}"
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo build --release --locked --manifest-path gui/Cargo.toml -p nice-dns-tui --target "$target"
+          cp "gui/target/$target/release/nice-dns-tui" "dist/$tui"
+          file -b "dist/$tui" | grep 'static-pie linked'
+          "dist/$tui" --version
+          cd dist
+          sha256sum "$tui" >"$tui.sha256"
+          cat "$tui.sha256"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: ${{ matrix.asset }}
@@ -162,11 +182,12 @@ jobs:
           ls -l
           [ "$(find . -maxdepth 1 -name 'nice-dns-helper-*.sha256' | wc -l)" -eq 3 ] || { echo "expected 3 helper assets" >&2; exit 1; }
           [ "$(find . -maxdepth 1 -name 'nice-dns-gui-linux-*.tar.gz.sha256' | wc -l)" -eq 2 ] || { echo "expected 2 GUI assets" >&2; exit 1; }
+          [ "$(find . -maxdepth 1 -name 'nice-dns-tui-linux-*.sha256' | wc -l)" -eq 2 ] || { echo "expected 2 terminal UI assets" >&2; exit 1; }
           [ -f nice-dns-gui-macos-arm64.zip.sha256 ] || { echo "expected the macOS GUI asset" >&2; exit 1; }
-          sha256sum -c nice-dns-helper-*.sha256 nice-dns-gui-linux-*.sha256 nice-dns-gui-macos-arm64.zip.sha256
+          sha256sum -c nice-dns-helper-*.sha256 nice-dns-gui-linux-*.sha256 nice-dns-tui-linux-*.sha256 nice-dns-gui-macos-arm64.zip.sha256
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
-        run: gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes dist/nice-dns-helper-* dist/nice-dns-gui-linux-* dist/nice-dns-gui-macos-*
+        run: gh release create "$TAG" --repo "$REPO" --verify-tag --generate-notes dist/nice-dns-helper-* dist/nice-dns-gui-linux-* dist/nice-dns-tui-linux-* dist/nice-dns-gui-macos-*

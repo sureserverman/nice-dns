@@ -37,20 +37,20 @@ Rows of a group come together, in this order of groups.
 
 | Group | Keys and values |
 |---|---|
-| `install` | `installed yes\|no`; when installed: `generation <id>`, `source_commit <sha or unknown>`, `branch <name>`, `variant haproxy\|socat`, `pihole standard\|hardened`, `platform linux\|macos`, `lock sha256:<digest of release/images.lock>`; when not: `hint <the README's install line>`, which the `nice-dns` command adds (the library itself names no command). |
+| `install` | `installed yes\|no`; when installed: `generation <id>`, `source_commit <sha or unknown>`, `branch <name>`, `variant haproxy\|socat`, `pihole standard\|hardened`, `platform linux\|macos`, `lock sha256:<digest of release/images.lock>`, `ui window\|terminal\|none` (the UI that is installed; no row when the record is from before the choice); when not: `hint <the README's install line>`, which the `nice-dns` command adds (the library itself names no command). |
 | `controller` | `mode active\|shadow\|not-installed`; `last_pass <epoch>\|never`; `verdict <text>\|unknown` — `OK`, `FAIL [<names>]` (optionally followed by ` indeterminate=(<names>)`) or `INDETERMINATE [<names>]`; `stale no\|<seconds>\|never\|future` — a pass older than 300 s is stale, and its observations are still printed; `future` is a pass dated after the clock (the clock moved back), also stale; `schedule loaded\|stopped` — `stopped` when the schedule is not installed or `nice-dns-health stop` stopped it (on macOS the stop keeps the agent's plist and leaves `schedule-stopped` beside the controller's receipt; `start` and an install remove it); when the state cannot be read, `unreadable <reason>`. |
 | `obs` | The last pass's records, one per observation: `obs<TAB><name><TAB><verdict><TAB><ms><TAB><reason>`, with `<name>` like `container:pi-hole` or `route:cloudflare-onion` and `<verdict>` `healthy\|unhealthy\|indeterminate`. Absent when no pass was recorded. |
 | `route` | `selected <route id> <state generation>`, from the controller's state. Absent before the controller has chosen a route. |
 | `bridges` | `mode on\|off` (`on` unless the bridges toggle wrote `TOR_BRIDGES=off`); `count <n>` (bridge lines in `bridges.env`); `last_refresh <epoch>\|never`. |
 | `update` | `result current\|available\|unknown`; with a cache, `checked_at <epoch>` and `remote_commit <sha>`; with none, `result unknown never-checked`. Only `nice-dns update --check` and `nice-dns update` write the cache, and the controller's twice-daily `nice-dns-health update-check`, which runs `nice-dns update --check` and keeps a check that did not finish as `unknown`. `auto loaded\|stopped` — `loaded` when that twice-daily check is scheduled (Linux: the `nice-dns-health-update.timer` enable link; macOS: the `org.nice-dns.health-update` plist with no `schedule-stopped` mark); `stopped` when it is not installed (shadow mode, or an install from before it) or `nice-dns-health stop` stopped it. |
-| `helper` | `path <where nice-dns-helper is installed>` (`/usr/libexec/nice-dns-helper` on Linux, `/usr/local/libexec/nice-dns-helper` on macOS); `installed yes\|no` (the file is there and executable; it is never run); `version <v>`, what the current generation recorded after it installed or found the helper (`absent`; `unknown` when there is no generation or it recorded none). The version is the installed file's, whether or not this tree can use it. Actions without a terminal (the GUIs) need it. |
+| `helper` | `path <where nice-dns-helper is installed>` (`/usr/libexec/nice-dns-helper` on Linux, `/usr/local/libexec/nice-dns-helper` on macOS); `installed yes\|no` (the file is there and executable; it is never run); `version <v>`, what the current generation recorded after it installed or found the helper (`absent`; `unknown` when there is no generation or it recorded none). The version is the installed file's, whether or not this tree can use it. Actions without a terminal (the GUIs) need it. An install whose UI is not the window records `version absent` and removes the helper once that UI is in place (until then `installed` may still say `yes`): its root steps ask through sudo. |
 | `admin` | `url <Pi-hole admin URL>`; when installed, `password_path <file holding the admin password>` — the path, never the password. |
 | `recent` | The last five rows of the controller's journal, oldest first: `recent<TAB><epoch><TAB><target><TAB><result>`. |
 
 A reader ignores a group or key it does not know; a new key is added without a
 schema change, a changed meaning bumps the schema.
 
-## `nice-dns update --check [--branch B]` and `nice-dns update [--force] [haproxy|socat] [--hardened|--standard] [--branch B]`
+## `nice-dns update --check [--branch B]` and `nice-dns update [--force] [haproxy|socat] [--hardened|--standard] [--branch B] [--ui U]`
 
 The check asks GitHub for the newest commit of the recorded branch (or `B`)
 with `git ls-remote --heads` and compares it with the installed source commit.
@@ -71,8 +71,8 @@ output comes before it.
 | 0 | `current` | `--check`: the installed commit is the branch's. |
 | 10 | `available <first 12 hex>` | `--check`: the branch has a different commit. |
 | 1 | `unknown: <reason>` | Nothing is installed; the remote could not be reached; the branch does not exist there; git is missing; or the installed source was not a clean commit (`source_commit` not 40 hex, or `source_dirty` not 0). Nothing is installed by `update`, even with `--force`; without `--check`, stderr names `nice-dns reinstall`. |
-| 0 | `already current` | Without `--check`, nothing different and no `--force`: nothing is installed. |
-| 0 | `updated to <first 12 hex>` | Without `--check`: the branch's commit (with `--force`, even the same one) was installed like `nice-dns reinstall`, from a clone of the checked branch with the recorded choices (options override them; the branch only changes when `--branch` says so), and a second check says `current`. |
+| 0 | `already current` | Without `--check`, nothing different and neither `--force` nor `--ui`: nothing is installed. |
+| 0 | `updated to <first 12 hex>` | Without `--check`: the branch's commit (with `--force` or `--ui`, even the same one) was installed like `nice-dns reinstall`, from a clone of the checked branch with the recorded choices (options override them; the branch only changes when `--branch` says so), and a second check says `current`. |
 | 11 | `installed; the check now says <answer>` | The install finished, but the second check did not say `current` (the branch moved meanwhile, or the new record is not a clean commit). The stack runs what was installed. |
 | 3 | — | The install failed (stderr names the installer's exit); the installer kept or restored the running stack, and stderr names `nice-dns reinstall --local`. |
 | 2 | — | A usage error: `--local` (update installs the branch, not the kept source), `--check` with `--force` or a choice. |
@@ -141,6 +141,35 @@ The last line on stdout is the answer; the installer's own output comes before i
 | 1 | — | Nothing is installed (stderr: ``nice-dns is not installed; run `nice-dns install` ``), or there is no kept source (stderr names the missing directory and ``nice-dns reinstall``), or the record names no variant or flavour. Nothing ran. |
 | 2 | — | A usage error (no word, an unknown word, or more than two), with nothing on stdout. Nothing ran. |
 | 3 | — | The install failed (stderr: `the switch did not happen`, and which proxy or Pi-hole still runs): the installer kept or restored the running stack. |
+
+## `--ui auto|window|terminal|none` and `nice-dns ui`
+
+`nice-dns install`, `reinstall` and `update` take `--ui`; the install scripts
+take the same word in `NICE_DNS_UI`. It picks the UI of this machine:
+
+- `window`: `nice-dns-gui` and the helper it needs (macOS: `nice-dns.app`).
+- `terminal`: `nice-dns-tui`, and no helper (Linux only).
+- `none`: no UI and no helper (Linux only).
+- `auto`: the window on a machine with a desktop, which is a `.desktop` file
+  in `/usr/share/xsessions` or `/usr/share/wayland-sessions`; the terminal UI
+  on one without. macOS always gets the window.
+
+The choice is recorded, and every later install, `reinstall`, `update` and
+`switch` without `--ui` keeps it; `--ui auto` goes back to looking. A record
+from before the choice means `auto`. After a whole install the other UI goes,
+and with the window the helper; a chosen UI that could not be fetched or does
+not start leaves the earlier one, and the install says so in its last lines.
+A failed install leaves the UI, the helper and the recorded choice as they
+were. Another word is a usage error: exit 2, and nothing changed.
+
+`nice-dns ui` opens the UI that is installed, in place of itself: the window,
+the app on macOS, or the terminal UI in the terminal it is run from.
+
+| Code | Meaning |
+|---|---|
+| the UI's own | The UI was started (macOS: `open`'s status). |
+| 1 | Nothing is installed; no UI is (stderr names `nice-dns reinstall --ui ...`); the UI is a window and there is no display; or it is the terminal UI and this is no terminal. Nothing was started. |
+| 2 | A usage error: `ui` takes nothing. |
 
 ## The installer's step lines
 
@@ -215,6 +244,29 @@ Its hooks are for tests and live proofs, not for people:
 | `--run-action <id> --exit` | Runs one action of the table with no dialog, prints the log pane and exits with the action's status. |
 | `--probe <id>` | Clicks `id` as a person would and prints what the window shows before, during and after (the test suite's hook). For a selector id it prints the question with its dialog open, then answers Switch, so the switch really runs; with `NICE_DNS_GUI_PROBE_ANSWER=cancel` it answers Not now. |
 | `--version` | `nice-dns-gui <version>`. |
+
+`NICE_DNS_GUI_STATUS_CMD` replaces the status command for the fixture tests.
+
+## Consumers: `nice-dns-tui` (Linux)
+
+`nice-dns-tui` (`gui/tui`, one static program; installed by the Linux
+installer from a release asset, `docs/release-inputs.md`) is the UI of a
+machine without a desktop. It shares `gui/core` with the Linux GUI, so it
+reads the same status every 5 s, refuses the same schemas and runs the same
+rows of `gui/share/actions.tsv`, one at a time, with the same questions
+first. An action runs on a terminal of its own: a password prompt of sudo
+appears in the UI and what is typed goes to it alone, unseen and unkept.
+When the connection drops, the action runs to its end; a question it asks
+after that gets the end of input.
+
+Its hooks are for tests and live proofs:
+
+| Hook | What it does |
+|---|---|
+| `--check` | As the Linux GUI's. |
+| `--screen <columns>x<rows>` | Prints one frame for the current status as text. |
+| `--run-action <id> --exit` | Runs one action of the table with no question of its own, prints its output and exits with the action's status. A prompt is printed and answered from stdin. |
+| `--version` | `nice-dns-tui <version>`. |
 
 `NICE_DNS_GUI_STATUS_CMD` replaces the status command for the fixture tests.
 
