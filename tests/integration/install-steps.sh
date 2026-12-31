@@ -19,14 +19,16 @@ is_world() { dt_world "$(dt_ep_of "$1")" "$(dt_fresh_state "$(dt_ep_of "$1")")";
 is_lines() { printf '%s\n' "$1" | grep '^▸ Step ' || true; }
 is_expect() { printf '%s\n' "$@"; }
 
-# is_stdout_install <platform> <last|-> [args...]: an install whose stderr is kept apart, in
-# $FAKE/stderr. With a <last> pattern the reader of its stdout goes away after
-# the first line that matches it. IP_RC is the installer's.
+# is_stdout_install <platform> <last|-> [both]: an install whose stderr is kept
+# apart, in $FAKE/stderr, or with `both` read together with its stdout. With a
+# <last> pattern the reader goes away after the first line that matches it.
+# IP_RC is the installer's.
 is_stdout_install() {
-  local plat="$1" last="$2"
-  shift 2
   # shellcheck disable=SC2016  # expanded by the wrapper
-  printf '%s\n' '{ bash "$1" 2>"$FAKE/stderr"; echo $? >"$FAKE/rc"; } |' \
+  local plat="$1" last="$2" err='"$FAKE/stderr"'
+  [ "${3:-}" != both ] || err='&1'
+  # shellcheck disable=SC2016  # expanded by the wrapper
+  printf '%s\n' '{ bash "$1" 2>'"$err"'; echo $? >"$FAKE/rc"; } |' \
     '  while IFS= read -r l; do printf "%s\n" "$l"; case "$l" in $2) exit 0 ;; esac; done' >"$FAKE/wrapper.sh"
   ip_run "$FAKE/wrapper.sh" "$IP_TREE/$(dt_ep_of "$plat").sh" "$last"
   IP_RC="$(cat "$FAKE/rc")"
@@ -96,25 +98,27 @@ t_a_failure_ends_the_steps_where_it_happened() {
   done
 }
 
-# The rollback must not hang on its own announcement: a write to a pipe
-# nobody reads ends a shell, in its EXIT trap too.
+# A write to a pipe nobody reads ends a shell, in its EXIT trap too, and
+# leaves status 0 there. The reader leaves while the installer waits for Tor:
+# Tor then answers, so that the next write is the installer's own (ready), or
+# does not, so that it is the rollback's (never_ready).
 t_a_reader_that_left_does_not_stop_the_rollback() {
-  local plat before
+  local plat before how
   dt_select_platforms
   for plat in $DT_PLATS; do
-    (
+    for how in "ready -" "ready both" "never_ready -" "never_ready both"; do (
       is_world "$plat"
       ip_install "$(dt_ep_of "$plat")"
       assert_rc 0 "$IP_RC" "$plat: first install: $IP_OUT"
       before="$(dt_deploy_state)"
       printf 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n' >"$FAKE/git_head"
-      : >"$FAKE/never_ready"
-      is_stdout_install "$plat" 'Waiting for the DNS chain*'
-      rm -f "$FAKE/never_ready"
-      assert_nonzero "$IP_RC" "$plat: the install fails"
-      assert_not_match 'Step rollback' "$IP_OUT" "$plat: the reader was gone by then"
-      assert_match 'Rolled back to the previous deployment' "$(cat "$FAKE/stderr")" "$plat: the rollback ran to its end"
-      assert_eq "$before" "$(dt_deploy_state)" "$plat: the earlier stack is back"
-    ) || exit 1
+      : >"$FAKE/${how% *}"
+      is_stdout_install "$plat" 'Waiting for the DNS chain*' "${how#* }"
+      rm -f "${FAKE:?}/${how% *}"
+      assert_nonzero "$IP_RC" "$plat, $how: the install fails"
+      assert_not_match 'Step rollback' "$IP_OUT" "$plat, $how: the reader was gone by then"
+      case "$how" in *-) assert_match 'Rolled back to the previous deployment' "$(cat "$FAKE/stderr")" "$plat, $how: the rollback ran to its end" ;; esac
+      assert_eq "$before" "$(dt_deploy_state)" "$plat, $how: the earlier stack is back"
+    ) || exit 1; done
   done
 }

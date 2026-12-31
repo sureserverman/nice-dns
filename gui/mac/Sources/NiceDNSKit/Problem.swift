@@ -113,6 +113,30 @@ private func noRoute(_ s: Status) -> Bool {
     return Level.of(s) == .down && !usable.isEmpty && usable.allSatisfy { $0.verdict == "unhealthy" }
 }
 
+/// A container that runs but fails its own health test while the lookups that
+/// pass through it are answered. The proxy's test asks the legacy route alone.
+private func unwellButServing(_ s: Status, _ o: Obs) -> Bool {
+    guard o.verdict == "unhealthy", runsUnwell(o) else { return false }
+    switch o.name {
+    case "container:pi-hole": return s.row("local-service")?.verdict == "healthy"
+    case "container:unbound": return s.row("unbound")?.verdict == "healthy"
+    case "container:tor-socat", "container:tor-haproxy": return usableRoute(s)
+    default: return false
+    }
+}
+
+private func usableRoute(_ s: Status) -> Bool {
+    s.routes.contains { $0.name != legacyRoute && $0.verdict == "healthy" }
+}
+
+/// The route in use fails and another one answers: the controller moves to it.
+private func selectedRouteFails(_ s: Status) -> Problem? {
+    guard let id = s.route.map({ "route:" + $0.id }), let d = Checks.info(id), s.unhealthy(id), usableRoute(s) else { return nil }
+    return Problem(d.headline,
+                   "New websites may not load until nice-dns moves to another route, but Pi-hole still answers names it remembers.",
+                   fix: d.fix, step: PathNodeID(rawValue: d.pathNode))
+}
+
 /// What stops DNS on this computer, the cause before what follows from it.
 private func fault(_ s: Status) -> Problem? {
     if s.unhealthy("dns-owner") { return Problem(Checks.resolve("dns-owner")) }
@@ -121,17 +145,23 @@ private func fault(_ s: Status) -> Problem? {
     if someRun, let d = gone.first { return Problem(d) }
     if s.unhealthy("runtime") { return Problem(Checks.resolve("runtime")) }
     if let d = gone.first { return Problem(d) }
+    // Unbound asks through the route in use, so it fails with that route.
+    if let o = s.row("unbound"), o.verdict == "unhealthy", o.reason.hasPrefix("route:"), !s.unhealthy("local-service"),
+       let p = selectedRouteFails(s) {
+        return p
+    }
     // With no route, Unbound and the health tests of the containers fail too.
     let noRoute = noRoute(s)
     if !noRoute, let d = listed.first(where: { d in
-        d.id.hasPrefix("container:") && s.row(d.id).map { $0.verdict == "unhealthy" && runsUnwell($0) } ?? false
+        d.id.hasPrefix("container:") && s.row(d.id).map { $0.verdict == "unhealthy" && runsUnwell($0) && !unwellButServing(s, $0) } ?? false
     }) {
         var p = Problem(d)
         p.title = d.headline.replacingOccurrences(of: "is not running", with: "is not answering")
         return p
     }
     if let d = listed.first(where: { d in
-        guard d.levelWhenUnhealthy == .down, let o = s.row(d.id), o.verdict == "unhealthy" else { return false }
+        guard d.levelWhenUnhealthy == .down, let o = s.row(d.id), o.verdict == "unhealthy",
+              !unwellButServing(s, o) else { return false }
         return !(noRoute && (runsUnwell(o) || o.reason.hasPrefix("route:")))
     }) {
         return Problem(d)
@@ -156,13 +186,17 @@ private func complaint(_ s: Status) -> Problem? {
         listed.compactMap { s.row($0.id) }.first(where: wanted)
             ?? s.obs.first { Checks.info($0.name) == nil && wanted($0) }
     }
-    if let o = first({ $0.verdict == "unhealthy" }) {
+    if let o = first({ $0.verdict == "unhealthy" && !unwellButServing(s, $0) }) {
+        if o.name.hasPrefix("route:"), let p = selectedRouteFails(s) { return p }
         var p = Problem(Checks.resolve(o.name))
-        if o.name.hasPrefix("route:"), o.name != legacyRoute,
-           !s.routes.contains(where: { $0.name != legacyRoute && $0.verdict == "healthy" }) {
+        if o.name.hasPrefix("route:"), o.name != legacyRoute, !usableRoute(s) {
             p.meaning = "No other route is known to work, so new websites may not load."
         }
         return p
+    }
+    if let d = listed.first(where: { s.row($0.id).map { unwellButServing(s, $0) } ?? false }) {
+        return Problem("\(d.name) fails its own health test",
+                       "The lookups that pass through it are still answered, so DNS works.", step: PathNodeID(rawValue: d.pathNode))
     }
     if let o = first(unclear) {
         let d = Checks.resolve(o.name)

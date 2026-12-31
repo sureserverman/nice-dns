@@ -127,6 +127,37 @@ fn no_route(s: &Status) -> bool {
             && level::routes(s).filter(|o| o.name != LEGACY).all(|o| level::health(o) == Health::Unhealthy))
 }
 
+/// A container that runs but fails its own health test while the lookups that
+/// pass through it are answered. The proxy's test asks the legacy route alone.
+fn unwell_but_serving(s: &Status, o: &Obs) -> bool {
+    level::health(o) == Health::Unhealthy
+        && runs_unwell(o)
+        && match o.name.as_str() {
+            "container:pi-hole" => is(s, "local-service", Health::Healthy),
+            "container:unbound" => is(s, "unbound", Health::Healthy),
+            "container:tor-socat" | "container:tor-haproxy" => usable_route(s),
+            _ => false,
+        }
+}
+
+fn usable_route(s: &Status) -> bool {
+    level::routes(s).any(|o| o.name != LEGACY && level::health(o) == Health::Healthy)
+}
+
+/// The route in use fails and another one answers: the controller moves to it.
+fn selected_route_fails(s: &Status) -> Option<Problem> {
+    let id = format!("route:{}", s.route.as_ref()?.id);
+    let d = level::known(&id)?;
+    (is(s, &id, Health::Unhealthy) && usable_route(s)).then(|| {
+        card(
+            d.headline,
+            "New websites may not load until nice-dns moves to another route, but Pi-hole still answers names it remembers.",
+            d.fix,
+            d.node,
+        )
+    })
+}
+
 /// What stops DNS on this computer, the cause before what follows from it.
 fn fault(s: &Status) -> Option<Problem> {
     let def = |id: &str| level::known(id).expect("a row of checks.tsv");
@@ -144,11 +175,19 @@ fn fault(s: &Status) -> Option<Problem> {
     if let Some(d) = stopped.first() {
         return Some(from_table(d));
     }
+    // Unbound asks through the route in use, so it fails with that route.
+    let through_route = obs(s, "unbound").is_some_and(|o| level::health(o) == Health::Unhealthy && o.reason.starts_with("route:"));
+    if through_route && !is(s, "local-service", Health::Unhealthy) {
+        if let Some(p) = selected_route_fails(s) {
+            return Some(p);
+        }
+    }
     // With no route, Unbound and the health tests of the containers fail too.
     let no_route = no_route(s);
     if !no_route {
         let unwell = |d: &&CheckDef| {
-            d.id.starts_with("container:") && obs(s, d.id).is_some_and(|o| level::health(o) == Health::Unhealthy && runs_unwell(o))
+            d.id.starts_with("container:")
+                && obs(s, d.id).is_some_and(|o| level::health(o) == Health::Unhealthy && runs_unwell(o) && !unwell_but_serving(s, o))
         };
         if let Some(d) = level::table().iter().find(unwell) {
             return Some(Problem { title: d.headline.replace("is not running", "is not answering"), ..from_table(d) });
@@ -157,7 +196,9 @@ fn fault(s: &Status) -> Option<Problem> {
     let down = |d: &&CheckDef| {
         d.when_unhealthy == Severity::Down
             && obs(s, d.id).is_some_and(|o| {
-                level::health(o) == Health::Unhealthy && !(no_route && (runs_unwell(o) || o.reason.starts_with("route:")))
+                level::health(o) == Health::Unhealthy
+                    && !unwell_but_serving(s, o)
+                    && !(no_route && (runs_unwell(o) || o.reason.starts_with("route:")))
             })
     };
     if let Some(d) = level::table().iter().find(down) {
@@ -189,7 +230,7 @@ fn complaint(s: &Status) -> Option<Problem> {
     let first = |h: Health| {
         level::table()
             .iter()
-            .find_map(|d| obs(s, d.id).filter(|o| level::health(o) == h))
+            .find_map(|d| obs(s, d.id).filter(|o| level::health(o) == h && !unwell_but_serving(s, o)))
             .or_else(|| s.obs.iter().find(|o| level::known(&o.name).is_none() && level::health(o) == h))
     };
     if let Some(o) = first(Health::Unhealthy) {
@@ -197,11 +238,24 @@ fn complaint(s: &Status) -> Option<Problem> {
             let any = level::wildcard();
             return Some(card(level::resolve(&o.name).headline, any.meaning, any.fix, any.node));
         };
+        if o.name.starts_with("route:") {
+            if let Some(p) = selected_route_fails(s) {
+                return Some(p);
+            }
+        }
         let mut p = from_table(d);
-        if o.name.starts_with("route:") && o.name != LEGACY && !level::routes(s).any(|r| r.name != LEGACY && level::health(r) == Health::Healthy) {
+        if o.name.starts_with("route:") && o.name != LEGACY && !usable_route(s) {
             p.meaning = "No other route is known to work, so new websites may not load.".into();
         }
         return Some(p);
+    }
+    if let Some(d) = level::table().iter().find(|d| obs(s, d.id).is_some_and(|o| unwell_but_serving(s, o))) {
+        return Some(card(
+            format!("{} fails its own health test", d.name),
+            "The lookups that pass through it are still answered, so DNS works.",
+            None,
+            d.node,
+        ));
     }
     if let Some(o) = first(Health::Indeterminate) {
         let r = level::resolve(&o.name);

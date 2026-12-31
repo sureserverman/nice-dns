@@ -1275,11 +1275,14 @@ _nd_inst_begin_interruption() {
   trap '_nd_inst_exit_trap' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
+  # A reader that left ends this shell like the signals above, and must not
+  # look like a success: without this, the EXIT trap sees status 0.
+  trap 'exit 141' PIPE
 }
 
 _nd_inst_end_interruption() {
   ND_INST_PHASE="done"
-  trap - INT TERM HUP
+  trap - INT TERM HUP PIPE
 }
 
 # _nd_inst_exit_trap: the entrypoint's EXIT trap once the interruption began:
@@ -1287,13 +1290,13 @@ _nd_inst_end_interruption() {
 _nd_inst_exit_trap() {
   local rc=$?
   trap - EXIT
+  # Nobody may read stdout or stderr any more. That must not end the rollback:
+  # its first lines try both, and what cannot be read goes nowhere.
+  trap '' PIPE
   set +e
   if [ "$rc" -ne 0 ] && [ "${ND_INST_PHASE:-}" = interrupted ]; then
-    # Whoever read stdout may be gone, and a write to a pipe nobody reads ends
-    # this shell before the rollback: a subshell tries it, and on a failure
-    # the rollback's own output goes nowhere.
-    ( _nd_inst_step rollback ) 2>/dev/null || exec >/dev/null
-    echo "✗ The install failed after the stack was interrupted (exit $rc); rolling back." >&2
+    _nd_inst_step rollback 2>/dev/null || exec >/dev/null
+    echo "✗ The install failed after the stack was interrupted (exit $rc); rolling back." >&2 || exec 2>/dev/null
     _nd_inst_rollback
   elif [ "$rc" -ne 0 ]; then
     # After the interruption ended (the rollback does this inside it).
