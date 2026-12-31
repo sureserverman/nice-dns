@@ -491,9 +491,17 @@ do {
           && raw.levelWhenUnhealthy == .attention)
     func refused(_ t: String) -> Bool { (try? Checks.parse(t)) == nil }
     let header = shared.components(separatedBy: "\n")[0]
+    check("every row says what it means in one sentence, and each fix is an action",
+          rows.allSatisfy { $0.meaning.hasSuffix(".") && !$0.meaning.dropLast().contains(". ") && ($0.fix == nil || Actions.lookup($0.fix!) != nil) })
+    let good = "x\tg\tn\t\tdown\th\t\tm\trestart\t\n*\tother\tr\t\tattention\th\t\tm\t\t\n"
+    check("a well-formed check table is taken", !refused(header + "\n" + good))
+    check("a check table with no meaning, an unknown fix or eight columns is refused",
+          refused(header + "\n" + good.replacingOccurrences(of: "\tm\trestart", with: "\t\trestart"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "restart", with: "restrat"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "\tm\trestart", with: "")))
     check("a check table with no header, a short row, a bad level or no * row is refused",
           refused("a\tb\tc\n") && refused(shared.components(separatedBy: "\n").dropFirst().joined(separator: "\n"))
-          && refused(header + "\nx\tg\tn\t\tbad\th\t\t\n") && refused(header + "\nx\tg\tn\t\tdown\th\t\t\n"))
+          && refused(header + "\n" + good.replacingOccurrences(of: "down", with: "bad")) && refused(header + "\nx\tg\tn\t\tdown\th\t\tm\t\t\n"))
 } catch {
     check("the check tables read", false, "\(error)")
 }

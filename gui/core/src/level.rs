@@ -10,6 +10,7 @@
 
 use std::sync::OnceLock;
 
+use crate::actions;
 use crate::model::{Moment, Obs, Recent, Stale, Status, UpdateResult, View};
 
 const TABLE: &str = include_str!("../../share/checks.tsv");
@@ -91,6 +92,10 @@ pub struct CheckDef {
     pub when_unhealthy: Severity,
     pub headline: &'static str,
     pub value: &'static str,
+    /// What no longer works and what still does, in one sentence.
+    pub meaning: &'static str,
+    /// The action (`actions.tsv`) that fixes it; `None` where none helps.
+    pub fix: Option<&'static str>,
 }
 
 fn parse_table(text: &'static str) -> Result<Vec<CheckDef>, String> {
@@ -101,8 +106,8 @@ fn parse_table(text: &'static str) -> Result<Vec<CheckDef>, String> {
             continue;
         }
         let f: Vec<&str> = line.split('\t').collect();
-        if f.len() != 8 {
-            return Err(format!("line {n}: {} fields, not 8", f.len()));
+        if f.len() != 10 {
+            return Err(format!("line {n}: {} fields, not 10", f.len()));
         }
         let group = GroupKind::parse(f[1]).ok_or_else(|| format!("line {n}: unknown group '{}'", f[1]))?;
         let node = match f[3] {
@@ -114,7 +119,15 @@ fn parse_table(text: &'static str) -> Result<Vec<CheckDef>, String> {
             "attention" => Severity::Attention,
             v => return Err(format!("line {n}: level_when_unhealthy is '{v}'")),
         };
-        out.push(CheckDef { id: f[0], group, name: f[2], node, when_unhealthy, headline: f[5], value: f[6] });
+        if f[7].is_empty() {
+            return Err(format!("line {n}: no meaning"));
+        }
+        let fix = match f[8] {
+            "" => None,
+            v if actions::lookup(v).is_some() => Some(v),
+            v => return Err(format!("line {n}: the fix '{v}' is no action of actions.tsv")),
+        };
+        out.push(CheckDef { id: f[0], group, name: f[2], node, when_unhealthy, headline: f[5], value: f[6], meaning: f[7], fix });
     }
     if !out.iter().any(|d| d.id == "*") {
         return Err("no '*' row for names the table does not list".into());
@@ -1023,12 +1036,30 @@ mod tests {
 
     #[test]
     fn checks_malformed_tables_are_refused() {
-        let head = "id\tgroup\tname\tpath_node\tlevel_when_unhealthy\theadline_when_unhealthy\tvalue_when_healthy\tnotes\n";
-        assert!(parse_table(leak(format!("{head}a\tservices\tA\t\tdown\th\t\n"))).unwrap_err().contains("7 fields"));
-        assert!(parse_table(leak(format!("{head}a\tmoon\tA\t\tdown\th\t\t\n"))).unwrap_err().contains("group"));
-        assert!(parse_table(leak(format!("{head}a\tservices\tA\tmoon\tdown\th\t\t\n"))).unwrap_err().contains("path node"));
-        assert!(parse_table(leak(format!("{head}a\tservices\tA\t\tred\th\t\t\n"))).unwrap_err().contains("level_when_unhealthy"));
-        assert!(parse_table(leak(format!("{head}a\tservices\tA\t\tdown\th\t\t\n"))).unwrap_err().contains("'*'"));
+        let head = "id\tgroup\tname\tpath_node\tlevel_when_unhealthy\theadline_when_unhealthy\tvalue_when_healthy\tmeaning\tfix\tnotes\n";
+        let refused = |row: &str| parse_table(leak(format!("{head}{row}\n"))).unwrap_err();
+        assert!(refused("a\tservices\tA\t\tdown\th\t\tm\t").contains("9 fields"));
+        assert!(refused("a\tservices\tA\t\tdown\th\t\t").contains("8 fields"));
+        assert!(refused("a\tmoon\tA\t\tdown\th\t\tm\t\t").contains("group"));
+        assert!(refused("a\tservices\tA\tmoon\tdown\th\t\tm\t\t").contains("path node"));
+        assert!(refused("a\tservices\tA\t\tred\th\t\tm\t\t").contains("level_when_unhealthy"));
+        assert!(refused("a\tservices\tA\t\tdown\th\t\t\t\t").contains("no meaning"));
+        assert!(refused("a\tservices\tA\t\tdown\th\t\tm\trestrat\t").contains("'restrat'"));
+        assert!(refused("a\tservices\tA\t\tdown\th\t\tm\trestart\t").contains("'*'"));
+    }
+
+    #[test]
+    fn checks_every_row_has_a_meaning_and_a_known_fix_or_none() {
+        for d in parse_table(TABLE).unwrap() {
+            assert!(d.meaning.ends_with('.') && !d.meaning.trim_end_matches('.').contains(". "), "{}: one sentence: {}", d.id, d.meaning);
+            assert!(d.fix.is_none_or(|f| crate::actions::lookup(f).is_some()), "{}: {:?}", d.id, d.fix);
+        }
+        // What the owner's computer needs, not what restarts the stack: a
+        // restart does not pin the system DNS again.
+        assert_eq!(known("dns-owner").unwrap().fix, Some("reinstall"));
+        assert_eq!(known("container:tor-socat").unwrap().fix, Some("restart"));
+        assert_eq!(known("filtering").unwrap().fix, Some("open-admin"));
+        assert_eq!(known("route:quad9-exit").unwrap().fix, None);
     }
 
     #[test]
