@@ -2,7 +2,7 @@
 # its own lockfile.
 [workspace]
 resolver = "2"
-members = ["linux"]
+members = ["core", "linux"]
 exclude = ["helper"]
 
 [profile.release]

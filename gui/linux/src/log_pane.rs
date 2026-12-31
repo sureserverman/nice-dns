@@ -4,8 +4,8 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use crate::runner::{Event, Stream};
-use crate::words::{outcome, succeeded, CANCELLED, NOT_AUTHORISED};
+use nice_dns_core::runner::{Event, Stream};
+use nice_dns_core::words::{outcome, succeeded, CANCELLED, NOT_AUTHORISED};
 
 /// How many of the last output lines are kept for `outcome`.
 const KEEP_LINES: usize = 400;

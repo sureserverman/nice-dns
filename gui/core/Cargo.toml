@@ -1,0 +1,9 @@
+[package]
+name = "nice-dns-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "What the nice-dns UIs share: the status model, its level and wording, the action table and the command runner"
+publish = false
+
+[dependencies]

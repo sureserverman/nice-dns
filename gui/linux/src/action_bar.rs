@@ -13,7 +13,7 @@ use gtk4 as gtk;
 use gtk::glib;
 use libadwaita as adw;
 
-use crate::words::elapsed_text;
+use nice_dns_core::words::elapsed_text;
 
 // ------------------------------------------------------------------- widgets
 

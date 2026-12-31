@@ -20,15 +20,15 @@ use gtk::{gio, glib};
 use libadwaita as adw;
 
 use crate::action_bar::Bar;
-use crate::actions::{self, Choices};
-use crate::level::{self, CheckRow, Group, Hero, HeroAction, Level, Node, Repair, Severity, Tint, UpdateRow};
+use nice_dns_core::actions::{self, Choices};
+use nice_dns_core::level::{self, CheckRow, Group, Hero, HeroAction, Level, Node, Repair, Severity, Tint, UpdateRow};
 use crate::log_pane::LogPane;
-use crate::model::{self, Status, View};
-use crate::runner::{self, Event, Exit, Stream};
-use crate::words::{self, selector, selector_for, Selector, PIHOLE, PROXY};
+use nice_dns_core::model::{self, Status, View};
+use nice_dns_core::runner::{self, Event, Exit, Stream};
+use nice_dns_core::words::{self, selector, selector_for, Selector, PIHOLE, PROXY};
 
 #[cfg(test)]
-use crate::level::ago;
+use nice_dns_core::level::ago;
 
 /// How often the window reads `nice-dns status --tsv` again.
 pub const REFRESH: Duration = Duration::from_secs(5);
@@ -1684,7 +1684,7 @@ fn column(parts: &[gtk::Widget]) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::NodeState;
+    use nice_dns_core::level::NodeState;
 
     const NOW: u64 = 1_794_251_900;
 

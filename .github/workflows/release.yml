@@ -84,7 +84,7 @@ jobs:
       - name: Toolchain
         run: cargo --version && rustc --version
       - name: Test
-        run: cargo test --locked --manifest-path gui/Cargo.toml -p nice-dns-gui
+        run: cargo test --locked --manifest-path gui/Cargo.toml -p nice-dns-core -p nice-dns-gui
       - name: Build
         env:
           ASSET: ${{ matrix.asset }}

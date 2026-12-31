@@ -3,14 +3,9 @@
 
 
 mod action_bar;
-mod actions;
-mod level;
 mod log_pane;
-mod model;
-mod runner;
 mod theme;
 mod window;
-mod words;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -24,7 +19,8 @@ use gtk4::prelude::*;
 use adw::prelude::*;
 use libadwaita as adw;
 
-use model::View;
+use nice_dns_core::model::{self, View};
+use nice_dns_core::{actions, words};
 
 const USAGE: &str =
     "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view overview|checks|setup] [--run <id>] | --run-action <id> --exit | --probe <id>]";
