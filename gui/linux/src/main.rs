@@ -21,10 +21,11 @@ use adw::prelude::*;
 use libadwaita as adw;
 
 use nice_dns_core::model::{self, View};
+use nice_dns_core::level::NodeId;
 use nice_dns_core::{actions, words};
 
 const USAGE: &str =
-    "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view main|settings] [--dark] [--width <px>] [--run <id>] | --run-action <id> --exit | --probe <id>]";
+    "usage: nice-dns-gui [--check | --version | --screenshot <png> [--view main|settings] [--dark] [--width <px>] [--run <id>] | --run-action <id> --exit | --probe <id>|steps]";
 
 /// Run the status command once; the exit code and the one line `--check`
 /// prints.
@@ -416,7 +417,8 @@ fn probe_report(ui: &window::Ui, when: &str) -> String {
     let body = alert.as_ref().map_or(String::new(), |d| d.body().to_string());
     let fixes = if fixes.is_empty() { "none".to_string() } else { fixes.join(",") };
     format!(
-        "{when}: controls={controls} disabled={disabled} switch={switch} proxy={proxy} pihole={pihole} greyed={greyed} fixes={fixes} level={} dialog={dialog} page={} body={body}",
+        "{when}: controls={controls} disabled={disabled} switch={switch} proxy={proxy} pihole={pihole} greyed={greyed} fixes={fixes} step={} level={} dialog={dialog} page={} body={body}",
+        ui.step_summary(),
         ui.level_summary(),
         ui.page_summary()
     )
@@ -431,6 +433,61 @@ fn page_text(ui: &window::Ui) -> String {
         }
     });
     out.join("|")
+}
+
+/// The checks listed in `group` (a step's word, or `other`): `<id>=<reason>`,
+/// `|` between two.
+fn checks_in(ui: &window::Ui, group: &str) -> String {
+    let want = format!("checks:{group}");
+    let mut out = Vec::new();
+    walk(ui.window.upcast_ref(), &mut |list| {
+        if list.widget_name() == want {
+            walk(list, &mut |w| {
+                if let (Some(id), Some(r)) = (w.widget_name().strip_prefix("check:"), w.downcast_ref::<adw::ActionRow>()) {
+                    out.push(format!("{id}={}", r.subtitle().unwrap_or_default()));
+                }
+            });
+        }
+    });
+    out.join("|")
+}
+
+/// `--probe steps`: give each step of the lookup path the keyboard focus,
+/// press it as Enter does and print the checks under it (`step <id>: ...`),
+/// then those of the last group (`other: ...`); the last step pressed again
+/// prints `closed: ` and what is still under it.
+fn probe_steps(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>) {
+    glib::spawn_future_local(async move {
+        let press = |id: &'static str| {
+            let (want, mut found) = (format!("step:{id}"), None);
+            walk(ui.window.upcast_ref(), &mut |w| {
+                if w.widget_name() == want {
+                    found = Some(w.clone());
+                }
+            });
+            // GTK holds a button down for 250 ms when a key presses it.
+            let pressed = found.is_some_and(|w| w.grab_focus() && w.activate());
+            async move {
+                glib::timeout_future(Duration::from_millis(400)).await;
+                pressed
+            }
+        };
+        let mut ok = true;
+        // The one open by itself is closed first, so that each press opens.
+        if let Some(open) = NodeId::ALL.iter().map(|n| n.id()).find(|id| *id == ui.step_summary()) {
+            ok &= press(open).await;
+        }
+        for n in NodeId::ALL {
+            ok &= press(n.id()).await;
+            println!("step {}: {}", n.id(), checks_in(&ui, ui.step_summary()));
+        }
+        println!("other: {}", checks_in(&ui, "other"));
+        ok &= press(NodeId::Resolver.id()).await;
+        println!("closed: {}", checks_in(&ui, NodeId::Resolver.id()));
+        c.set(if ok { 0 } else { 3 });
+        ui.window.destroy();
+        app.quit();
+    });
 }
 
 /// The value a selector (`proxy` or `pihole`) shows, or `none`.
@@ -472,7 +529,8 @@ fn click_in_dialog(ui: &window::Ui, label: &str) {
 /// second click must open no dialog and start nothing) and tries to close the window (refused
 /// while an action runs), waits until the action has ended and the
 /// status was read again, prints a last report with the pane's last line, and
-/// exits 0 (3 when it never settles within 60 s). It needs a display.
+/// exits 0 (3 when it never settles within 60 s). It needs a display. With
+/// `steps` for the id it opens the lookup path instead (`probe_steps`).
 fn run_probe(id: String) -> ExitCode {
     if let Err(code) = display_or_exit() {
         return code;
@@ -495,6 +553,7 @@ fn run_probe(id: String) -> ExitCode {
             println!("text: {}", page_text(&ui));
             let redraw = std::env::var("NICE_DNS_GUI_PROBE_REDRAW").is_ok_and(|v| v == "1");
             match words::selector_for(&id) {
+                None if id == "steps" => probe_steps(ui, app, c),
                 Some((sel, idx)) if redraw => {
                     let u = Rc::clone(&ui);
                     probe_redraws(u, sel.kind, idx, move || probe_pick(ui, app, c, id));
@@ -567,7 +626,7 @@ fn main() -> ExitCode {
         },
         ["--run-action", id, "--exit"] => run_action(id.to_string()),
         // Like --run-action: only actions that run a command.
-        ["--probe", id] if actions::lookup(id).and_then(|a| a.program).is_some() => run_probe(id.to_string()),
+        ["--probe", id] if *id == *"steps" || actions::lookup(id).and_then(|a| a.program).is_some() => run_probe(id.to_string()),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

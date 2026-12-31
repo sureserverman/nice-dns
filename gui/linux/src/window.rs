@@ -16,9 +16,9 @@ use libadwaita as adw;
 
 use crate::action_bar::Bar;
 use crate::log_pane::LogPane;
-use crate::page::{read_page, Body, Card, Page, Setup, AUTO_ACTIONS, BRIDGES_ACTIONS, INSTALL_ACTION};
+use crate::page::{open_step, read_page, step_name, Body, Card, Check, Page, Setup, AUTO_ACTIONS, BRIDGES_ACTIONS, INSTALL_ACTION};
 use nice_dns_core::actions::{self, Choices};
-use nice_dns_core::level::{self, Level, Severity, Tint, UpdateRow};
+use nice_dns_core::level::{self, Level, NodeId, Severity, Tint, UpdateRow};
 use nice_dns_core::model::Status;
 use nice_dns_core::runner::{self, Event, Exit, Stream};
 use nice_dns_core::words::{self, selector_for, Selector};
@@ -52,6 +52,10 @@ pub struct Ui {
     /// The card's repair line: its time alone changes at every read.
     repair_line: RefCell<Option<gtk::Label>>,
     narrow: Cell<bool>,
+    /// The step of the lookup path whose checks are open, and the step of the
+    /// problem shown last.
+    step: Cell<Option<NodeId>>,
+    problem_step: Cell<Option<NodeId>>,
     toasts: adw::ToastOverlay,
     /// The running or last action's output.
     pub pane: LogPane,
@@ -150,6 +154,8 @@ impl Ui {
             settings_shown: RefCell::new(None),
             repair_line: RefCell::new(None),
             narrow: Cell::new(false),
+            step: Cell::new(None),
+            problem_step: Cell::new(None),
             toasts,
             pane,
             bar,
@@ -246,6 +252,11 @@ impl Ui {
             Some(Page::Error(_)) => Level::Error.name(),
             None => "none",
         }
+    }
+
+    /// The step whose checks are open.
+    pub fn step_summary(&self) -> &'static str {
+        self.step.get().map_or("none", NodeId::id)
     }
 
     /// The width the window opens with (the `--screenshot` hook).
@@ -732,6 +743,7 @@ impl Ui {
         }
         match &page {
             Page::Installed(b) => {
+                self.step.set(open_step(self.step.get(), self.problem_step.replace(b.problem_step), b.problem_step));
                 self.scroll.set_child(Some(&self.render_page(b)));
                 self.render_settings(b);
                 self.window.update_property(&[gtk::accessible::Property::Description(&b.subtitle)]);
@@ -923,6 +935,9 @@ impl Ui {
         col.append(&self.path_card(b));
         col.append(&self.controls(b));
         col.append(&self.repairs(b));
+        if let Some(other) = self.other_checks(b) {
+            col.append(&other);
+        }
         clamp(&col, 760).upcast()
     }
 
@@ -990,12 +1005,16 @@ impl Ui {
     }
 
     /// "How a lookup travels": five steps joined by lines (one under the other
-    /// in a narrow window) and a footer.
+    /// in a narrow window). A step pressed shows its checks in place of the
+    /// footer; pressed again, the footer is back.
     fn path_card(self: &Rc<Self>, b: &Body) -> gtk::Widget {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("card");
         let row = self.across(0);
         row.add_css_class("nd-path");
+        let under = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let steps: Rc<RefCell<Vec<(NodeId, gtk::ToggleButton)>>> = Rc::default();
+        let body = Rc::new(b.clone());
         for (i, n) in b.path.iter().enumerate() {
             if i > 0 && !self.narrow.get() {
                 let line = gtk::Box::builder().hexpand(true).valign(gtk::Align::Start).margin_top(31).width_request(8).build();
@@ -1006,26 +1025,82 @@ impl Ui {
                 }
                 row.append(&line);
             }
-            row.append(&self.node(n));
+            let button = self.node(n);
+            button.set_active(self.step.get() == Some(n.id));
+            let (weak, id, all, under, body) = (Rc::downgrade(self), n.id, Rc::downgrade(&steps), under.clone(), Rc::clone(&body));
+            // `clicked`, not `toggled`: only a person's press, by any device.
+            button.connect_clicked(move |button| {
+                let (Some(ui), Some(all)) = (weak.upgrade(), all.upgrade()) else { return };
+                ui.step.set(button.is_active().then_some(id));
+                for (_, other) in all.borrow().iter().filter(|(other, _)| *other != id) {
+                    other.set_active(false);
+                }
+                ui.fill_under(&under, &body);
+            });
+            row.append(&button);
+            steps.borrow_mut().push((n.id, button));
         }
+        // The buttons live as long as the row does.
+        row.connect_destroy(move |_| steps.borrow_mut().clear());
         row.update_property(&[gtk::accessible::Property::Label(&b.path_sentence)]);
         card.append(&row);
         card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        self.fill_under(&under, b);
+        card.append(&under);
+        card.upcast()
+    }
+
+    /// Under the path: the open step's checks, or the footer line.
+    fn fill_under(&self, under: &gtk::Box, b: &Body) {
+        while let Some(old) = under.first_child() {
+            under.remove(&old);
+        }
+        if let Some(step) = self.step.get() {
+            let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["nd-checks"]).build();
+            list.set_widget_name(&format!("checks:{}", step.id()));
+            for c in b.checks.iter().filter(|c| c.step == Some(step)) {
+                list.append(&check_row(c, b.level));
+            }
+            list.set_placeholder(Some(&gtk::Label::builder().label("No check of this step has run yet.").xalign(0.0).css_classes(["nd-secondary", "nd-foot"]).build()));
+            under.append(&list);
+            return;
+        }
         let foot = gtk::Label::builder().label(b.path_footer.as_str()).xalign(0.0).wrap(true).css_classes(["nd-secondary", "nd-foot"]).build();
         if b.level.old_results() {
             foot.add_css_class("nd-dim");
         }
-        card.append(&foot);
-        card.upcast()
+        under.append(&foot);
     }
 
-    /// One step of the path: its circle, its name and what it does or how it
-    /// fails.
-    fn node(self: &Rc<Self>, n: &level::Node) -> gtk::Widget {
+    /// The checks that belong to no step.
+    fn other_checks(self: &Rc<Self>, b: &Body) -> Option<gtk::Widget> {
+        let rows: Vec<&Check> = b.checks.iter().filter(|c| c.step.is_none()).collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let bad = rows.iter().filter(|c| c.row.severity != Severity::Healthy).count();
+        let subtitle = match bad {
+            0 => format!("{} passing", rows.len()),
+            1 => "1 needs attention".into(),
+            n => format!("{n} need attention"),
+        };
+        let er = adw::ExpanderRow::builder().title("Other checks").subtitle(subtitle).use_markup(false).build();
+        er.set_widget_name("checks:other");
+        for c in rows {
+            er.add_row(&check_row(c, b.level));
+        }
+        self.remember("other-checks".into(), bad > 0 && !b.level.old_results(), &er);
+        let g = adw::PreferencesGroup::new();
+        g.add(&er);
+        Some(g.upcast())
+    }
+
+    /// One step of the path, a button: its circle, its name and what it does
+    /// or how it fails.
+    fn node(&self, n: &level::Node) -> gtk::ToggleButton {
         let narrow = self.narrow.get();
         let node = gtk::Box::builder().spacing(if narrow { 12 } else { 3 }).build();
         node.set_orientation(if narrow { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
-        node.add_css_class("nd-node");
         // Not hexpand, whatever its glyph says: the circles stay in one line.
         let circle = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).hexpand(false).build();
         circle.add_css_class("nd-node-circle");
@@ -1054,7 +1129,10 @@ impl Ui {
         }
         node.append(&label);
         node.append(&caption);
-        node.upcast()
+        let button = gtk::ToggleButton::builder().child(&node).css_classes(["flat", "nd-node"]).tooltip_text("Show the checks of this step").build();
+        button.set_widget_name(&format!("step:{}", n.id.id()));
+        button.update_property(&[gtk::accessible::Property::Label(&step_name(n))]);
+        button
     }
 
     /// The everyday controls: Tor bridges, the automatic checks and the
@@ -1345,6 +1423,40 @@ fn status_icon(sev: Severity) -> gtk::Image {
     i.add_css_class(if sev == Severity::Down { "nd-icon-down" } else { "nd-icon-attention" });
     i.update_property(&[gtk::accessible::Property::Label(if sev == Severity::Down { "Not working" } else { "Needs attention" })]);
     i
+}
+
+/// One check: its sign, its name with the reason under it, and its state.
+fn check_row(c: &Check, level: Level) -> adw::ActionRow {
+    let r = adw::ActionRow::builder()
+        .title(c.row.name.as_str())
+        .subtitle(c.row.reason.as_str())
+        .use_markup(false)
+        .title_lines(0)
+        .subtitle_lines(0)
+        .tooltip_text(c.row.record.as_str())
+        .build();
+    r.set_widget_name(&format!("check:{}", c.row.id));
+    if c.row.severity == Severity::Healthy {
+        let i = gtk::Image::from_icon_name("nice-dns-check-circle-symbolic");
+        i.add_css_class("nd-icon-ok");
+        i.update_property(&[gtk::accessible::Property::Label("Working")]);
+        r.add_prefix(&i);
+    } else {
+        r.add_prefix(&status_icon(c.row.severity));
+    }
+    if c.row.in_use {
+        r.add_suffix(&gtk::Label::builder().label("In use").valign(gtk::Align::Center).css_classes(["nd-pill"]).build());
+    }
+    let class = match c.row.severity {
+        Severity::Healthy => "nd-secondary",
+        Severity::Attention => "nd-text-attention",
+        Severity::Down => "nd-text-down",
+    };
+    r.add_suffix(&gtk::Label::builder().label(c.state.as_str()).css_classes([class]).build());
+    if level.old_results() {
+        r.add_css_class("nd-dim");
+    }
+    r
 }
 
 /// A commit in a subtitle (a 12-hex word) in monospace, as Pango markup; the

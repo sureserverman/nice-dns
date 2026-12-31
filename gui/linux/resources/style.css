@@ -22,7 +22,7 @@
 .nd-line.nd-dashed { border-top-style: dashed; }
 
 .nd-node-label { font-weight: 600; }
-.nd-node-caption { font-size: 0.9em; opacity: 0.75; }
+.nd-node-caption { font-size: 0.9em; font-weight: 400; opacity: 0.75; }
 .nd-node-caption.nd-attention { color: @nd_att_text; opacity: 1; font-weight: 600; }
 .nd-node-caption.nd-down { color: @nd_down_text; opacity: 1; font-weight: 600; }
 
@@ -40,6 +40,7 @@
 .nd-dim { opacity: 0.55; }
 .nd-path { padding: 12px 10px; }
 .nd-node { min-width: 84px; padding: 9px 4px 8px; border-radius: 12px; }
+.nd-checks { background: transparent; border-radius: 0 0 12px 12px; }
 .nd-foot { padding: 11px 18px; }
 .nd-problem { padding: 18px; border: 1px solid @nd_att_node_border; }
 .nd-problem.nd-down { border-color: @nd_down_node_border; }

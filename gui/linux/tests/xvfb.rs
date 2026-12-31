@@ -108,10 +108,16 @@ fn window_plain_launch_keeps_reading_the_status() {
 /// The page of `fixture` as `--probe` reports it at `now`: its `before` line
 /// and every text on it.
 fn page_of(fixture: &str, exit: i32, now: &str) -> (String, Vec<String>) {
+    let p = probe_page("health-run", fixture, exit, now);
+    let text = p.at("text").trim_start_matches("text: ").split('|').map(str::to_string).collect();
+    (p.at("before").to_string(), text)
+}
+
+fn probe_page(id: &str, fixture: &str, exit: i32, now: &str) -> Probe {
     let home = std::env::temp_dir().join(format!("nice-dns-gui-page-{}-{fixture}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let out = Command::new("xvfb-run")
-        .args(["-a", env!("CARGO_BIN_EXE_nice-dns-gui"), "--probe", "health-run"])
+        .args(["-a", env!("CARGO_BIN_EXE_nice-dns-gui"), "--probe", id])
         .env("PATH", format!("{}:/usr/bin:/bin", fakebin().display()))
         .env("HOME", &home)
         .env("XDG_STATE_HOME", home.join("state"))
@@ -125,8 +131,38 @@ fn page_of(fixture: &str, exit: i32, now: &str) -> (String, Vec<String>) {
     let _ = std::fs::remove_dir_all(&home);
     let p = Probe { code: out.status.code(), out: String::from_utf8_lossy(&out.stdout).into_owned(), record: String::new() };
     assert_eq!(p.code, Some(0), "{fixture}: {}{}", p.out, String::from_utf8_lossy(&out.stderr));
-    let text = p.at("text").trim_start_matches("text: ").split('|').map(str::to_string).collect();
-    (p.at("before").to_string(), text)
+    p
+}
+
+/// `--probe steps` opens each step of the lookup path from the keyboard:
+/// every `obs` row is under exactly one step or in the last group, with its
+/// reason, and one step is open at a time.
+#[test]
+fn page_every_check_is_under_one_step_or_in_the_last_group() {
+    for (fixture, open) in [("status-installed.tsv", "none"), ("status-down.tsv", "tor")] {
+        let p = probe_page("steps", fixture, 0, "1794251840");
+        assert_eq!(field(p.at("before"), "step"), open, "a problem opens its own step: {}", p.out);
+        // `<group>: <id>=<reason>|...`, a line for each step and the last group.
+        let mut homes: Vec<(&str, String)> = Vec::new();
+        for group in ["step computer", "step pihole", "step unbound", "step tor", "step resolver", "other"] {
+            let rows = p.at(group).split_once(": ").map_or("", |(_, r)| r);
+            homes.extend(rows.split('|').filter(|r| !r.is_empty()).map(|r| (group, r.to_string())));
+        }
+        let status = std::fs::read_to_string(fixtures().join(fixture)).unwrap();
+        let mut n = 0;
+        for f in status.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|f| f[0] == "obs") {
+            n += 1;
+            let want = format!("{}={}", f[1], f[4]);
+            let at: Vec<&str> = homes.iter().filter(|(_, r)| *r == want).map(|(g, _)| *g).collect();
+            assert_eq!(at.len(), 1, "{fixture}: '{want}' is in {at:?}:\n{}", p.out);
+        }
+        assert_eq!(homes.len(), n, "{fixture}: a row that no check wrote:\n{}", p.out);
+        for (id, group) in [("dns-owner=", "step computer"), ("proxy=", "step tor"), ("route:quad9-exit=", "step resolver"), ("runtime=", "other")] {
+            assert!(homes.iter().any(|(g, r)| *g == group && r.starts_with(id)), "{fixture}: {id} is not in {group}:\n{}", p.out);
+        }
+        // Pressed once more, the last one closes.
+        assert_eq!(p.at("closed"), "closed: ", "{}", p.out);
+    }
 }
 
 /// Each unchanged fixture of `problems.tsv`, drawn: the page holds the shared

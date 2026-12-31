@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nice_dns_core::actions;
-use nice_dns_core::level::{self, Hero, Level, Node, Repair, UpdateRow};
+use nice_dns_core::level::{self, CheckRow, Hero, Level, Node, NodeId, Repair, Severity, UpdateRow};
 use nice_dns_core::model::{self, Status, View};
 use nice_dns_core::problem::{self, Problem};
 use nice_dns_core::words::{self, selector, Selector, PIHOLE, PROXY};
@@ -44,6 +44,10 @@ pub struct Body {
     pub path: Vec<Node>,
     pub path_sentence: String,
     pub path_footer: String,
+    /// Every check, failing ones first; those of a step open under it.
+    pub checks: Vec<Check>,
+    /// The step the problem is about: it opens by itself.
+    pub problem_step: Option<NodeId>,
     pub bridges: BridgesRow,
     pub auto_checks: AutoRow,
     pub admin: AdminRow,
@@ -55,6 +59,17 @@ pub struct Body {
     pub setup: Setup,
     /// The window's accessible description; not drawn.
     pub subtitle: String,
+}
+
+/// One check, under its step of the lookup path or, with none, in the last
+/// group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub step: Option<NodeId>,
+    /// At the end of the row: "Not running", "Failing", "Not checked",
+    /// "Passing" or a value ("1.9 s").
+    pub state: String,
+    pub row: CheckRow,
 }
 
 /// The problem card: `problem::problem`, and the words of its button.
@@ -219,6 +234,48 @@ fn card(p: Problem, headline: &str, now: u64) -> Card {
     }
 }
 
+fn checks(s: &Status) -> Vec<Check> {
+    let mut out: Vec<Check> = level::groups(s)
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .map(|row| Check {
+            step: level::known(&row.id).and_then(|d| d.node),
+            state: match (row.failing, row.severity) {
+                // A container that runs but fails its own test says so.
+                (true, _) if row.id.starts_with("container:") && !row.reason.starts_with("unhealthy:") => "Not running".into(),
+                (true, _) => "Failing".into(),
+                (false, Severity::Healthy) if row.value.is_empty() || row.value == row.reason => "Passing".into(),
+                (false, Severity::Healthy) => row.value.clone(),
+                (false, _) => "Not checked".into(),
+            },
+            row,
+        })
+        .collect();
+    // Each group has its failing rows first; a step takes rows of two groups.
+    out.sort_by_key(|c| match (c.row.failing, c.row.severity) {
+        (true, _) => 0,
+        (false, Severity::Healthy) => 2,
+        (false, _) => 1,
+    });
+    out
+}
+
+/// The step that is open after a status read: a new problem opens its own,
+/// a problem that is gone closes it, and else the person's choice stays.
+pub fn open_step(open: Option<NodeId>, old_problem: Option<NodeId>, problem: Option<NodeId>) -> Option<NodeId> {
+    match problem {
+        _ if problem == old_problem => open,
+        Some(p) => Some(p),
+        None if open == old_problem => None,
+        None => open,
+    }
+}
+
+/// A step's button, read out: "Tor, working. 7 bridges".
+pub fn step_name(n: &Node) -> String {
+    format!("{}, {}. {}", n.label, n.state.words(), n.caption)
+}
+
 fn last_repair(repairs: &[Repair]) -> (String, String) {
     match repairs.first() {
         Some(r) if r.when.is_empty() => ("Last repair".into(), r.text.clone()),
@@ -256,6 +313,7 @@ fn body(s: &Status, now: u64) -> Body {
     let on = s.bridges.mode.as_deref() != Some("off");
     let auto = s.controller.schedule.as_deref() == Some("loaded");
     let maint = |id, title, subtitle, button, destructive| Maint { id, title, subtitle, button, destructive };
+    let problem_step = problem.as_ref().and_then(|p| p.step);
     let card = problem.map(|p| card(p, &header.title, now));
     Body {
         level: lvl,
@@ -266,6 +324,8 @@ fn body(s: &Status, now: u64) -> Body {
         path_sentence: level::path_sentence(&path),
         path,
         path_footer,
+        checks: checks(s),
+        problem_step,
         bridges: BridgesRow { on, subtitle: level::bridges_subtitle(on), tooltip: level::bridges_tooltip(s, now) },
         auto_checks: AutoRow {
             on: auto,
@@ -493,6 +553,36 @@ mod tests {
             assert_eq!(b.card, None);
             assert!(b.path.iter().all(|n| n.state == NodeState::Neutral));
         }
+    }
+
+    #[test]
+    fn window_a_check_says_its_state_and_the_failing_ones_come_first() {
+        let b = body_for(DOWN);
+        let of = |step| b.checks.iter().filter(|c| c.step == step).map(|c| (c.row.id.as_str(), c.state.as_str())).collect::<Vec<_>>();
+        assert_eq!(of(Some(NodeId::Tor)), [("container:tor-socat", "Not running"), ("proxy", "Not checked")]);
+        assert_eq!(of(Some(NodeId::Computer)), [("dns-owner", "Passing")]);
+        assert_eq!(of(None), [("runtime", "Failing"), ("install-drift", "Passing")]);
+        assert_eq!(b.problem_step, Some(NodeId::Tor));
+
+        let b = body_for(INSTALLED);
+        let one = |id: &str| b.checks.iter().find(|c| c.row.id == id).unwrap();
+        assert_eq!((one("route:cloudflare-onion").state.as_str(), one("route:cloudflare-onion").row.in_use), ("1.9 s", true));
+        assert_eq!(one("runtime").state, "3 running");
+        assert_eq!(b.problem_step, None);
+        // A name this version does not know is still listed, in the last group.
+        let b = body_for(&format!("{INSTALLED}obs\tnew-thing\tunhealthy\t5\ta reason\n"));
+        assert!(b.checks.iter().any(|c| c.row.id == "new-thing" && c.step.is_none() && c.state == "Failing"));
+    }
+
+    #[test]
+    fn window_a_new_problem_opens_its_step_and_else_the_choice_stays() {
+        let (tor, pihole) = (Some(NodeId::Tor), Some(NodeId::Pihole));
+        assert_eq!(open_step(None, None, tor), tor);
+        assert_eq!(open_step(pihole, None, tor), tor);
+        assert_eq!(open_step(None, tor, tor), None, "closed by the person");
+        assert_eq!(open_step(pihole, tor, tor), pihole, "another one opened");
+        assert_eq!(open_step(tor, tor, None), None, "repaired");
+        assert_eq!(open_step(pihole, tor, None), pihole);
     }
 
     #[test]
