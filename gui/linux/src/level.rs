@@ -362,7 +362,7 @@ fn row(s: &Status, o: &Obs) -> CheckRow {
 pub fn attention(s: &Status) -> Vec<CheckRow> {
     let mut rows: Vec<CheckRow> =
         s.obs.iter().filter(|o| health(o) != Health::Healthy).map(|o| row(s, o)).collect();
-    rows.sort_by(|a, b| b.severity.cmp(&a.severity));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.severity));
     rows
 }
 

@@ -13,81 +13,7 @@ use gtk4 as gtk;
 use gtk::glib;
 use libadwaita as adw;
 
-use crate::actions;
-
-// ------------------------------------------------------------------ the words
-
-/// The action said while it runs: "Switching the Tor proxy to haproxy".
-pub fn running_title(id: &str) -> String {
-    let fixed = match id {
-        "install" => "Installing nice-dns",
-        "reinstall" => "Reinstalling nice-dns",
-        "restart" => "Restarting the stack",
-        "uninstall" => "Uninstalling nice-dns",
-        "update-check" => "Checking for updates",
-        "update" => "Installing the update",
-        "bridges-on" => "Turning Tor bridges on",
-        "bridges-off" => "Turning Tor bridges off",
-        "health-start" => "Turning on automatic checks",
-        "health-stop" => "Turning off automatic checks",
-        "health-run" => "Running checks",
-        "failures" => "Reading recent failures",
-        _ => "",
-    };
-    if !fixed.is_empty() {
-        return fixed.to_string();
-    }
-    match crate::window::selector_for(id) {
-        Some((sel, idx)) => format!("Switching {} to {}", sel.subject, sel.choices[idx]),
-        None => actions::lookup(id).map_or(id, |a| a.label).to_string(),
-    }
-}
-
-/// The result of an action that finished: the action's own last line where
-/// the contract defines one, otherwise "{label}: finished".
-pub fn result_title(id: &str, last_line: Option<&str>) -> String {
-    let own = last_line.map(str::trim).filter(|l| match id {
-        "bridges-on" | "bridges-off" => l.starts_with("Bridges are"),
-        "update" => l.starts_with("updated to "),
-        "update-check" => *l == "current",
-        _ => crate::window::selector_for(id).is_some() && l.starts_with("Switched:"),
-    });
-    match own {
-        Some(l) => l.to_string(),
-        None => format!("{}: finished", actions::lookup(id).map_or(id, |a| a.label)),
-    }
-}
-
-/// "{label} did not finish", with the label the window's own buttons use.
-pub fn failed_title(id: &str) -> String {
-    let label = match id {
-        "install" => "Install".to_string(),
-        "reinstall" => "Reinstall".into(),
-        "restart" => "Restart".into(),
-        "uninstall" => "Uninstall".into(),
-        "update-check" => "Check for update".into(),
-        "update" => "Update".into(),
-        "bridges-on" => "Turning Tor bridges on".into(),
-        "bridges-off" => "Turning Tor bridges off".into(),
-        "health-start" => "Turning on automatic checks".into(),
-        "health-stop" => "Turning off automatic checks".into(),
-        "health-run" => "Run checks".into(),
-        "failures" => "Show failures".into(),
-        _ => running_title(id),
-    };
-    format!("{label} did not finish")
-}
-
-/// A time taken: "12 s", "2 min 48 s", "1 h 5 min".
-pub fn elapsed_text(secs: u64) -> String {
-    match secs {
-        s if s < 60 => format!("{s} s"),
-        s if s < 3600 && s % 60 == 0 => format!("{} min", s / 60),
-        s if s < 3600 => format!("{} min {} s", s / 60, s % 60),
-        s if (s % 3600) / 60 == 0 => format!("{} h", s / 3600),
-        s => format!("{} h {} min", s / 3600, (s % 3600) / 60),
-    }
-}
+use crate::words::elapsed_text;
 
 // ------------------------------------------------------------------- widgets
 
@@ -280,54 +206,5 @@ impl Bar {
             self.detail.text().replace(' ', "_"),
             if self.drawer.reveals_child() { "open" } else { "closed" }
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bar_running_titles_say_the_action_in_the_present_tense() {
-        assert_eq!(running_title("proxy-haproxy"), "Switching the Tor proxy to haproxy");
-        assert_eq!(running_title("pihole-hardened"), "Switching Pi-hole to hardened");
-        assert_eq!(running_title("bridges-off"), "Turning Tor bridges off");
-        assert_eq!(running_title("restart"), "Restarting the stack");
-        assert_eq!(running_title("health-run"), "Running checks");
-        // Every action that runs a command has words of its own.
-        for a in actions::all().iter().filter(|a| a.program.is_some()) {
-            let t = running_title(a.id);
-            assert!(t.ends_with(|c: char| c.is_alphanumeric()) && t != a.label, "{}: {t}", a.id);
-        }
-    }
-
-    #[test]
-    fn bar_result_titles_use_the_actions_own_last_line_where_the_contract_has_one() {
-        assert_eq!(
-            result_title("bridges-on", Some("Bridges are on; the proxy restarted and DNS is answering.")),
-            "Bridges are on; the proxy restarted and DNS is answering."
-        );
-        assert_eq!(result_title("update", Some("updated to 0f6a6e7c3d2b")), "updated to 0f6a6e7c3d2b");
-        assert_eq!(result_title("update-check", Some("current")), "current");
-        assert_eq!(
-            result_title("proxy-socat", Some("Switched: the proxy is now tor-socat, and DNS is answering.")),
-            "Switched: the proxy is now tor-socat, and DNS is answering."
-        );
-        // Otherwise, and for a last line that is not the answer: the label.
-        assert_eq!(result_title("restart", Some("done")), "Restart the stack: finished");
-        assert_eq!(result_title("bridges-on", Some("fake nice-dns: done")), "Turn bridges on: finished");
-        assert_eq!(result_title("update-check", None), "Check for an update: finished");
-        assert_eq!(failed_title("proxy-socat"), "Switching the Tor proxy to socat did not finish");
-        assert_eq!(failed_title("restart"), "Restart did not finish");
-    }
-
-    #[test]
-    fn bar_elapsed_time_in_words() {
-        assert_eq!(elapsed_text(0), "0 s");
-        assert_eq!(elapsed_text(59), "59 s");
-        assert_eq!(elapsed_text(60), "1 min");
-        assert_eq!(elapsed_text(168), "2 min 48 s");
-        assert_eq!(elapsed_text(3600), "1 h");
-        assert_eq!(elapsed_text(3900), "1 h 5 min");
     }
 }
