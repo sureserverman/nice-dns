@@ -24,10 +24,12 @@ schema	nice-dns-assets-lock/1
 #
 # With no asset for a host, an install goes on without the helper, the GUI or
 # the terminal UI and says so.
-release	v1.6.0
-asset	helper	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-helper-linux-amd64	e367b1e9c7ef11cd39339847466214265a2c6b2b6f2173db90edfc641b5fcb7e
-asset	helper	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-helper-linux-arm64	abecac024c988029f4ff630b2ee995b9727e32457e9ae29ae23d113bd2ff6c19
-asset	helper	macos	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-helper-macos-arm64	f09ab543e23d41a3995921267705e827382444933458912c9cfb1949f2c20bfa
-asset	gui	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-gui-linux-amd64.tar.gz	0e4a2878e144bfd5580b14eb4fce1cabc23105fc250a9bebdcb5329329059325
-asset	gui	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-gui-linux-arm64.tar.gz	3aa62eeb1d57236b7c53fb9e4c85f2873f115cd71a9c967211adf4cb5d31094d
-asset	gui	macos	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.6.0/nice-dns-gui-macos-arm64.zip	c338d0cfc8a7250ee2bc65af3dd13acda0410fecab33713b7da6ee8c4386407d
+release	v1.7.0
+asset	helper	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-helper-linux-amd64	a6f91f69e184afc5951f65db329b892905b209dbdea14580e862a84b57134b40
+asset	helper	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-helper-linux-arm64	74811ba17eaefc0a39d190f97d93ddc58cdd5245788fadb09edc5a44002014ea
+asset	helper	macos	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-helper-macos-arm64	744a632c70818a7ad03acd44cd4f1b11a6bca057c5d2961765650746e6009b23
+asset	gui	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-gui-linux-amd64.tar.gz	52ddd9e63bd43cbf7a662444c17e3d598d08c5f4aa5f8bd9edd26547d8215483
+asset	gui	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-gui-linux-arm64.tar.gz	6693350e64ad981a3ee120f32474649140406673d9a8a7b8b01acb210c711b04
+asset	tui	linux	amd64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-tui-linux-amd64	11ff1c39bc45e6a9f13f9817f7f8b7658457847af08b9bf048e2dadd9318d023
+asset	tui	linux	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-tui-linux-arm64	f8538c81f4411a1f905f63b8c30a925c9092a705befdc99e31f3b9ecdc9a4692
+asset	gui	macos	arm64	https://github.com/sureserverman/nice-dns/releases/download/v1.7.0/nice-dns-gui-macos-arm64.zip	cd46bd9624332863ee64b89706555e9c5bf623df210d12d5558ae1daabe5a709
