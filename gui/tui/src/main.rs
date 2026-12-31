@@ -2,17 +2,19 @@
 //! (DEC-036). It reads `nice-dns status --tsv` and nothing else (DEC-026).
 
 use std::process::{ExitCode, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, thread};
 
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, Event as Input, KeyEventKind};
 use nice_dns_core::model::{self, View};
-use nice_dns_core::words;
+use nice_dns_core::runner::{self, Event, Exit, Stream};
+use nice_dns_core::{actions, words};
 use nice_dns_tui::app::{App, Effect, Page};
+use nice_dns_tui::pty::{self, IgnoreHangup, Pty};
 use nice_dns_tui::ui;
 
-const USAGE: &str = "Usage: nice-dns-tui [--check | --screen <columns>x<rows> | --version]";
+const USAGE: &str = "Usage: nice-dns-tui [--check | --screen <columns>x<rows> | --run-action <id> --exit | --version]";
 /// How often the status is read.
 const EVERY: Duration = Duration::from_secs(5);
 
@@ -99,31 +101,146 @@ fn reader(asked: Receiver<()>, tx: Sender<Page>) {
     });
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
-    let (_ask, asked) = mpsc::channel();
+/// A started action: what it says, its terminal, and the hangup held off for
+/// as long as it runs.
+struct Live {
+    events: Receiver<Event>,
+    tty: Pty,
+    _hangup: IgnoreHangup,
+}
+
+fn start(id: &str) -> Result<Live, String> {
+    let argv = actions::argv(id, None, runner::resolve)?.ok_or_else(|| format!("'{id}' runs no command"))?;
+    let hangup = IgnoreHangup::new();
+    let (events, tty) = pty::spawn(&argv).map_err(|e| e.to_string())?;
+    Ok(Live { events, tty, _hangup: hangup })
+}
+
+/// A line on `to`. One that nobody reads any more must not stop the action, as
+/// the panic of `println!` would.
+fn say(mut to: impl io::Write, line: &str) {
+    let _ = writeln!(to, "{line}");
+}
+
+/// `--run-action <id> --exit`: one action with no screen, for tests and live
+/// proofs. Its output comes on the same streams, a question on stderr, and the
+/// answer is a line of our stdin.
+fn run_action(id: &str) -> u8 {
+    let live = match start(id) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("nice-dns-tui: {e}");
+            return 2;
+        }
+    };
+    loop {
+        match live.events.recv_timeout(Duration::from_millis(50)) {
+            Ok(Event::Line(Stream::Stdout, l)) => say(io::stdout(), &l),
+            Ok(Event::Line(Stream::Stderr, l)) => say(io::stderr(), &l),
+            Ok(Event::Exit(Exit::Code(c))) => return u8::try_from(c).unwrap_or(1),
+            Ok(Event::Exit(Exit::Signal(s))) => return u8::try_from(128 + s).unwrap_or(1),
+            Ok(Event::Failed(m)) => {
+                say(io::stderr(), &format!("nice-dns-tui: {m}"));
+                return 1;
+            }
+            Err(RecvTimeoutError::Disconnected) => return 1,
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(q) = live.tty.prompt() {
+                    say(io::stderr(), &q);
+                    // Nobody to answer: Ctrl-C, not a wait without end.
+                    let typed = pty::read_answer().map_or(vec![3], |a| format!("{a}\r").into_bytes());
+                    let _ = live.tty.write(&typed);
+                }
+            }
+        }
+    }
+}
+
+/// Keys and changed sizes, read off the drawing thread. It ends when the
+/// terminal is gone.
+fn input() -> Receiver<Input> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        while pty::wait_key(Duration::from_millis(250)).is_ok() {
+            while let Ok(true) = event::poll(Duration::ZERO) {
+                let Ok(e) = event::read() else { return };
+                if tx.send(e).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// The screen until it is left. `live` stays with the caller: the terminal may
+/// go away while an action still runs.
+fn run(terminal: &mut ratatui::DefaultTerminal, live: &mut Option<Live>) -> io::Result<()> {
+    let (ask, asked) = mpsc::channel();
     let (tx, pages) = mpsc::channel();
     reader(asked, tx);
+    let keys = input();
     let mut a = app();
     loop {
         a.now = now();
         while let Ok(p) = pages.try_recv() {
             show(&mut a, p);
         }
+        if let Some(l) = live {
+            while let Ok(e) = l.events.try_recv() {
+                a.event(e);
+            }
+            a.set_prompt(l.tty.prompt());
+            if !a.running() {
+                *live = None;
+                let _ = ask.send(());
+            }
+        }
         terminal.draw(|f| ui::draw(f, &a))?;
-        if !event::poll(Duration::from_millis(250))? {
+        let k = match keys.recv_timeout(Duration::from_millis(if live.is_some() { 100 } else { 250 })) {
+            Ok(Input::Key(k)) => k,
+            Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Err(io::Error::other("the terminal is gone")),
+        };
+        if k.kind == KeyEventKind::Release {
             continue;
         }
-        if let Event::Key(k) = event::read()? {
-            if k.kind == KeyEventKind::Release {
-                continue;
+        match a.key(k) {
+            Effect::None => {}
+            Effect::Quit => return Ok(()),
+            Effect::Type(b) => {
+                if let Some(l) = live {
+                    let _ = l.tty.write(&b);
+                }
             }
-            match a.key(k) {
-                Effect::Quit => return Ok(()),
-                // Task 1.3 runs it.
-                Effect::Run(_) | Effect::None => {}
+            Effect::Run(id) => {
+                a.started(id);
+                match start(id) {
+                    Ok(l) => *live = Some(l),
+                    Err(e) => a.event(Event::Failed(e)),
+                }
             }
         }
     }
+}
+
+fn run_screen() -> io::Result<()> {
+    let mut live = None;
+    let r = ratatui::try_init().and_then(|mut t| {
+        let r = run(&mut t, &mut live);
+        if pty::wait_key(Duration::ZERO).is_err() {
+            pty::leave_terminal()?;
+        }
+        r
+    });
+    let restored = ratatui::try_restore();
+    if let Some(l) = live {
+        // The terminal is gone, the action is not: hold its own terminal open
+        // until it ends. Its output has no reader any more.
+        while matches!(l.events.recv(), Ok(Event::Line(..))) {}
+        return Ok(());
+    }
+    r.and(restored)
 }
 
 fn main() -> ExitCode {
@@ -140,20 +257,14 @@ fn main() -> ExitCode {
         }
         ["--check"] => check(),
         ["--screen", size] => screen(size).unwrap_or_else(usage),
-        [] => {
-            let done = ratatui::try_init().and_then(|mut t| {
-                let r = run(&mut t);
-                ratatui::restore();
-                r
-            });
-            match done {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("nice-dns-tui: {e}");
-                    1
-                }
+        ["--run-action", id, "--exit"] => run_action(id),
+        [] => match run_screen() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("nice-dns-tui: {e}");
+                1
             }
-        }
+        },
         _ => usage(),
     })
 }

@@ -3,13 +3,15 @@
 
 use nice_dns_core::level::{self, Level, NodeState, Tint};
 use nice_dns_core::model::{Moment, Status, View};
+use nice_dns_core::runner::Stream;
+use nice_dns_core::words;
 use ratatui::backend::TestBackend;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::{Frame, Terminal};
 
-use crate::app::{fix_key, App, Item, Page, Row, Screen, MIN};
+use crate::app::{fix_key, App, Item, Page, Row, Run, Screen, MIN};
 
 /// The columns of a row's value.
 const VALUE: usize = 22;
@@ -288,6 +290,92 @@ fn list(pen: &Pen, app: &App, height: usize) -> (Vec<Line<'static>>, usize) {
     (out.into_iter().skip(start).take(height).collect(), below)
 }
 
+/// The running action: its steps, or its last lines when it names none; what
+/// it asks; and, once it ended, its result (mockup T-Running).
+fn running(pen: &Pen, app: &App, r: &Run) -> Vec<Line<'static>> {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut out = Vec::new();
+    let place = |r: &Run| r.steps.get(r.step.wrapping_sub(1)).map(|t| (r.step, r.steps.len(), t.clone()));
+    let ok = r.end.as_ref().map(|(e, _)| words::succeeded(r.id, e));
+    match &r.end {
+        None => {
+            out.push(Line::styled(format!("◐ {}", words::running_title(r.id)), bold));
+            let step = place(r).map(|(n, of, _)| format!("Step {n} of {of}. ")).unwrap_or_default();
+            out.extend(pen.para(&format!("{step}Running for {}.", words::elapsed_text(r.took(app.now)))));
+        }
+        Some((e, _)) => {
+            let lines: Vec<String> = r.lines.iter().map(|l| l.1.clone()).collect();
+            let took = words::elapsed_text(r.took(app.now));
+            if ok == Some(true) {
+                out.push(pen.headline(Tint::Ok, &words::result_title(r.id, r.last(Stream::Stdout))));
+            } else {
+                out.push(pen.headline(Tint::Down, &words::failed_title(r.id)));
+                if let Some((n, of, t)) = place(r) {
+                    out.extend(pen.para(&format!("It stopped in step {n} of {of}: {t}.")));
+                }
+            }
+            out.extend(pen.para(&format!("{}, after {took}.", words::outcome(r.id, e, &lines))));
+        }
+    }
+    out.push(Line::raw(""));
+    for (i, t) in r.steps.iter().enumerate() {
+        let here = i + 1 == r.step && r.rollback.is_none();
+        let (sign, style) = match (i + 1).cmp(&r.step) {
+            _ if ok == Some(true) => ("✓", pen.tint(Tint::Ok)),
+            std::cmp::Ordering::Less => ("✓", pen.tint(Tint::Ok)),
+            std::cmp::Ordering::Equal if ok == Some(false) || r.rollback.is_some() => ("✕", pen.tint(Tint::Down)),
+            std::cmp::Ordering::Equal => ("◐", Style::new()),
+            std::cmp::Ordering::Greater => ("○", Style::new()),
+        };
+        out.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(sign, style),
+            Span::styled(format!(" {t}"), if here && ok.is_none() { bold } else { Style::new() }),
+        ]));
+        if here && ok.is_none() && i == 1 {
+            out.push(Line::raw("    DNS stops briefly during this step."));
+        }
+    }
+    if let Some(t) = &r.rollback {
+        out.push(Line::styled(
+            format!("  {} {t}", if r.end.is_none() { "◐" } else { "·" }),
+            if r.end.is_none() { bold } else { Style::new() },
+        ));
+    }
+    if !r.steps.is_empty() {
+        out.push(Line::raw(""));
+    }
+    if ok == Some(false) {
+        // Its answer, and what it complained about.
+        for l in [r.last(Stream::Stdout), r.last(Stream::Stderr)].into_iter().flatten() {
+            out.extend(pen.para(l));
+        }
+    } else if ok.is_none() && r.steps.is_empty() {
+        for (_, l) in &r.lines[r.lines.len().saturating_sub(6)..] {
+            out.extend(pen.para(l));
+        }
+        out.push(Line::raw(""));
+    }
+    if let Some(p) = &r.prompt {
+        out.push(Line::styled(format!("  {p}"), pen.key()));
+        out.extend(pen.para("What you type goes to it and is not shown. Press enter to send it."));
+    } else if ok.is_none() {
+        if !r.steps.is_empty() && r.id != "install" {
+            out.extend(pen.para("If a step fails, your current setup comes back."));
+        }
+        out.extend(pen.para("You can disconnect. It goes on to its end."));
+    }
+    out
+}
+
+/// The end of the output, or what is `scroll` lines above it.
+fn log(pen: &Pen, app: &App, r: &Run, height: usize) -> Vec<Line<'static>> {
+    let all: Vec<Line<'static>> = r.lines.iter().flat_map(|(_, l)| if l.is_empty() { vec![Line::raw("")] } else { pen.para(l) }).collect();
+    let end = all.len().saturating_sub(app.scroll).max(height.min(all.len()));
+    let start = end.saturating_sub(height);
+    all.into_iter().skip(start).take(end - start).collect()
+}
+
 fn lines(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
     let (w, h) = (usize::from(width), usize::from(height));
     let pen = Pen { color: app.color, width: w };
@@ -346,10 +434,28 @@ fn lines(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
                 }
                 key("esc", "back");
             }
+            (Screen::Running, ..) if app.run.is_some() => {
+                if let Some(r) = &app.run {
+                    out.extend(running(&pen, app, r));
+                    if r.end.is_none() && r.prompt.is_some() {
+                        key("enter", "answer");
+                        key("ctrl-c", "stop");
+                    } else {
+                        key("l", if r.end.is_none() { "show output" } else { "whole output" });
+                        key(if r.end.is_none() { "q" } else { "esc" }, if r.end.is_none() { "stop" } else { "back" });
+                    }
+                }
+            }
             (Screen::Log, ..) => {
                 out.push(pen.headline_plain("Output of the last action"));
                 out.push(Line::raw(""));
-                out.extend(pen.para("Nothing has run yet. What an action prints appears here."));
+                match &app.run {
+                    Some(r) => {
+                        out.extend(log(&pen, app, r, h - 2 - out.len()));
+                        key("↑↓", "scroll");
+                    }
+                    None => out.extend(pen.para("Nothing has run yet. What an action prints appears here.")),
+                }
                 key("esc", "back");
             }
             (Screen::Checks, Some(s), _) => {
@@ -389,7 +495,9 @@ fn lines(app: &App, width: u16, height: u16) -> Vec<Line<'static>> {
                 }
             }
         }
-        key("q", "quit");
+        if !app.running() {
+            key("q", "quit");
+        }
     }
     out.push(Line::raw(""));
     out.truncate(h - 2);

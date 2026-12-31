@@ -6,6 +6,8 @@ use nice_dns_core::actions;
 use nice_dns_core::level::{self, GroupKind, Level, Severity, Tint};
 use nice_dns_core::model::{Status, View};
 use nice_dns_core::problem::{self, Problem};
+use nice_dns_core::runner::{Event, Stream};
+use nice_dns_core::steps::{self, Step};
 use nice_dns_core::words::{self, Selector};
 
 /// The size every screen is made for; a smaller terminal gets only a message.
@@ -27,6 +29,8 @@ pub enum Screen {
     Status,
     Checks,
     Settings,
+    /// An action while it runs, then its result.
+    Running,
     /// The output of the last action.
     Log,
     Help,
@@ -50,6 +54,85 @@ pub struct Ask {
     pub body: String,
     /// What was typed so far, for the one action that wants its name typed.
     pub typed: Option<String>,
+}
+
+/// The question that stops the running action; no row of the table.
+const STOP: &str = "stop";
+
+/// The steps an install names (`docs/cli-contract.md`), so that the ones to
+/// come can be shown before it reaches them.
+const INSTALL_STEPS: [&str; 4] =
+    ["Prepare the new images", "Replace the running stack", "Wait for Tor to connect", "Confirm that DNS answers"];
+
+/// The most lines of output kept.
+const KEEP: usize = 5000;
+
+/// The action that runs, or the last one that did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub id: &'static str,
+    since: u64,
+    /// The title of every step so far known, and which one is current.
+    pub steps: Vec<String>,
+    pub step: usize,
+    /// The step that puts the earlier stack back, once it began.
+    pub rollback: Option<String>,
+    pub lines: Vec<(Stream, String)>,
+    /// What the child asks on its terminal.
+    pub prompt: Option<String>,
+    /// How it ended, and when.
+    pub end: Option<(Event, u64)>,
+    /// Its result was read: esc on the output no longer goes back to it.
+    left: bool,
+}
+
+impl Run {
+    pub fn took(&self, now: u64) -> u64 {
+        self.end.as_ref().map_or(now, |e| e.1).saturating_sub(self.since)
+    }
+
+    /// The last line it printed on `s`.
+    pub fn last(&self, s: Stream) -> Option<&str> {
+        self.lines.iter().rev().find(|l| l.0 == s && !l.1.trim().is_empty()).map(|l| l.1.trim())
+    }
+
+    fn enter_step(&mut self, s: Step) {
+        let (Some(n), Some(of)) = (s.number, s.total) else {
+            self.rollback = Some(s.title);
+            return;
+        };
+        let (n, of) = (n as usize, (of as usize).min(20));
+        if self.steps.len() != of {
+            self.steps = if of == INSTALL_STEPS.len() { INSTALL_STEPS.map(String::from).to_vec() } else { vec!["…".into(); of] };
+        }
+        if let Some(t) = self.steps.get_mut(n - 1) {
+            *t = s.title;
+            self.step = n;
+        }
+    }
+}
+
+/// `line` as it can be drawn: what a carriage return overwrote, escape
+/// sequences and control characters are left out.
+fn clean(line: &str) -> String {
+    let line = line.trim_end_matches('\r');
+    let line = line.rsplit('\r').next().unwrap_or(line);
+    let mut out = String::with_capacity(line.len());
+    let mut c = line.chars().peekable();
+    while let Some(ch) = c.next() {
+        match ch {
+            '\u{1b}' => {
+                // CSI: up to its final letter. Any other sequence: two characters.
+                if c.next() == Some('[') {
+                    while c.next().is_some_and(|x| !('@'..='~').contains(&x)) {}
+                }
+            }
+            '\t' => out.push(' '),
+            ch if ch.is_control() => {}
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 /// The word that must be typed to uninstall.
@@ -86,6 +169,8 @@ pub enum Effect {
     Quit,
     /// Run this row of `gui/share/actions.tsv`; every question was answered.
     Run(&'static str),
+    /// Give these bytes to the running action's terminal. Keep them nowhere.
+    Type(Vec<u8>),
 }
 
 #[derive(Debug)]
@@ -101,6 +186,9 @@ pub struct App {
     /// The action that runs nothing here and says something instead:
     /// `open-admin` or `show-password-path`.
     pub told: Option<&'static str>,
+    pub run: Option<Run>,
+    /// How far the output is scrolled up from its end.
+    pub scroll: usize,
     /// `NO_COLOR` is not set. Signs and words say the same without it.
     pub color: bool,
 }
@@ -128,7 +216,18 @@ pub fn severity_tint(s: Severity) -> Tint {
 
 impl App {
     pub fn new(now: u64) -> App {
-        App { now, page: Page::Loading, screen: Screen::Status, cursor: 0, home: 0, ask: None, told: None, color: true }
+        App {
+            now,
+            page: Page::Loading,
+            screen: Screen::Status,
+            cursor: 0,
+            home: 0,
+            ask: None,
+            told: None,
+            run: None,
+            scroll: 0,
+            color: true,
+        }
     }
 
     pub fn set_view(&mut self, v: View) {
@@ -269,9 +368,70 @@ impl App {
     }
 
     fn back(&mut self) {
+        if self.screen == Screen::Log && self.run.as_ref().is_some_and(|r| !r.left) {
+            self.screen = Screen::Running;
+            return;
+        }
+        if let (Screen::Running, Some(r)) = (self.screen, &mut self.run) {
+            r.left = true;
+        }
         if self.screen != Screen::Status {
             self.screen = Screen::Status;
             self.cursor = self.home.min(self.rows().saturating_sub(1));
+        }
+    }
+
+    /// An action that has not ended yet.
+    pub fn running(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.end.is_none())
+    }
+
+    /// The action `id` has been started.
+    pub fn started(&mut self, id: &'static str) {
+        self.open(Screen::Running);
+        self.scroll = 0;
+        self.run = Some(Run {
+            id,
+            since: self.now,
+            steps: Vec::new(),
+            step: 0,
+            rollback: None,
+            lines: Vec::new(),
+            prompt: None,
+            end: None,
+            left: false,
+        });
+    }
+
+    /// What the running action said, or how it ended.
+    pub fn event(&mut self, e: Event) {
+        let Some(r) = &mut self.run else { return };
+        match e {
+            Event::Line(s, l) => {
+                let l = clean(&l);
+                if let Some(step) = steps::parse(&l).filter(|_| s == Stream::Stdout) {
+                    r.enter_step(step);
+                }
+                if r.lines.len() == KEEP {
+                    r.lines.remove(0);
+                }
+                r.lines.push((s, l));
+            }
+            end => {
+                r.end = Some((end, self.now));
+                r.prompt = None;
+                self.ask.take_if(|a| a.id == STOP);
+                // Its output is the answer.
+                if r.id == "failures" && self.screen == Screen::Running {
+                    self.screen = Screen::Log;
+                }
+            }
+        }
+    }
+
+    pub fn set_prompt(&mut self, p: Option<String>) {
+        if let Some(r) = self.run.as_mut().filter(|r| r.end.is_none()) {
+            r.prompt = p.map(|p| clean(&p));
         }
     }
 
@@ -373,15 +533,63 @@ impl App {
         if !yes {
             return Effect::None;
         }
-        self.ask.take().map_or(Effect::None, |a| Effect::Run(a.id))
+        match self.ask.take() {
+            // Ctrl-C on its own terminal, as a person at it would press.
+            Some(a) if a.id == STOP => Effect::Type(vec![3]),
+            Some(a) => Effect::Run(a.id),
+            None => Effect::None,
+        }
+    }
+
+    /// A key while an action runs.
+    fn key_running(&mut self, k: KeyEvent) -> Effect {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let asked = self.screen == Screen::Running && self.run.as_ref().is_some_and(|r| r.prompt.is_some());
+        match k.code {
+            KeyCode::Char('c') if ctrl => self.ask_stop(),
+            // An answer to the child's question: every letter is its.
+            KeyCode::Char('u') if asked && ctrl => return Effect::Type(vec![0x15]),
+            KeyCode::Char(c) if asked && !ctrl => return Effect::Type(c.to_string().into_bytes()),
+            KeyCode::Enter if asked => return Effect::Type(vec![b'\r']),
+            KeyCode::Backspace if asked => return Effect::Type(vec![0x7f]),
+            KeyCode::Char('q') => self.ask_stop(),
+            KeyCode::Char('l') if self.screen == Screen::Running => self.screen = Screen::Log,
+            KeyCode::Char('l') | KeyCode::Esc | KeyCode::Left => self.screen = Screen::Running,
+            _ => self.scroll_log(k.code),
+        }
+        Effect::None
+    }
+
+    fn ask_stop(&mut self) {
+        self.ask = Some(Ask {
+            id: STOP,
+            title: "Stop it?".into(),
+            body: "An install that is stopped puts the earlier setup back. To leave without stopping it, close this terminal or disconnect: it goes on to its end.".into(),
+            typed: None,
+        });
+    }
+
+    fn scroll_log(&mut self, k: KeyCode) {
+        let page = 10;
+        self.scroll = match k {
+            KeyCode::Up | KeyCode::Char('k') => self.scroll + 1,
+            KeyCode::PageUp => self.scroll + page,
+            KeyCode::Down | KeyCode::Char('j') => self.scroll.saturating_sub(1),
+            KeyCode::PageDown => self.scroll.saturating_sub(page),
+            _ => self.scroll,
+        }
+        .min(self.run.as_ref().map_or(0, |r| r.lines.len()));
     }
 
     pub fn key(&mut self, k: KeyEvent) -> Effect {
-        if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
-            return Effect::Quit;
-        }
-        if self.ask.is_some() {
+        if self.ask.is_some() && k.modifiers.is_empty() | (k.modifiers == KeyModifiers::SHIFT) {
             return self.answer(k.code);
+        }
+        if self.running() {
+            return self.key_running(k);
+        }
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return if k.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
         if self.told.is_some() {
             if matches!(k.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
@@ -393,9 +601,16 @@ impl App {
         match k.code {
             KeyCode::Char('q') => return Effect::Quit,
             KeyCode::Esc | KeyCode::Left => self.back(),
+            KeyCode::Enter if self.screen == Screen::Running => self.back(),
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Char('j' | 'k') if self.screen == Screen::Log => {
+                self.scroll_log(k.code)
+            }
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1).min(self.rows().saturating_sub(1)),
-            KeyCode::Char('l') => self.open(Screen::Log),
+            KeyCode::Char('l') => {
+                self.scroll = 0;
+                self.open(Screen::Log);
+            }
             KeyCode::Char('?') => self.open(Screen::Help),
             KeyCode::Char('s') if installed => self.open(Screen::Settings),
             KeyCode::Char('r') if installed => return Effect::Run("health-run"),

@@ -1,0 +1,35 @@
+#!/bin/sh
+# A fake installer for the terminal UI's tests: it touches nothing on the
+# host. It prints the step lines of a real install on stdout, asks for a
+# password on the terminal as sudo does (/dev/tty, no echo) when
+# NICE_DNS_FAKE_ASK is set, waits NICE_DNS_FAKE_SLEEP seconds in step 3, and
+# writes "done" to $NICE_DNS_FAKE_END at its very end. The word it was given
+# goes to $NICE_DNS_FAKE_WORD, never to its output. NICE_DNS_FAKE_FAIL=<n>
+# makes it stop in step n with exit 5.
+step() {
+  echo "▸ Step $1/4 $2: $3"
+  if [ "${NICE_DNS_FAKE_FAIL:-}" = "$1" ]; then
+    echo "fake-install: step $1 went wrong" >&2
+    echo "▸ Step rollback: Put the earlier stack back"
+    echo "Rolled back to the previous deployment."
+    exit 5
+  fi
+}
+step 1 prepare 'Prepare the new images'
+echo "fake-install: a line on stderr" >&2
+if [ -n "${NICE_DNS_FAKE_ASK:-}" ]; then
+  printf '[sudo] password for user: ' >/dev/tty
+  # With NICE_DNS_FAKE_ECHO the program leaves the echo as it found it.
+  [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || old=$(stty -g </dev/tty)
+  [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || stty -echo </dev/tty
+  IFS= read -r word </dev/tty
+  [ -n "${NICE_DNS_FAKE_ECHO:-}" ] || stty "$old" </dev/tty
+  printf '\n' >/dev/tty
+  printf '%s' "$word" >"$NICE_DNS_FAKE_WORD"
+fi
+step 2 replace 'Replace the running stack'
+step 3 connect 'Wait for Tor to connect'
+sleep "${NICE_DNS_FAKE_SLEEP:-0}"
+step 4 confirm 'Confirm that DNS answers'
+[ -z "${NICE_DNS_FAKE_END:-}" ] || echo done >"$NICE_DNS_FAKE_END"
+echo "fake-install: DNS is answering."
