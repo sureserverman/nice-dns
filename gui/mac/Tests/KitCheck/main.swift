@@ -539,6 +539,41 @@ do {
     check("problems.tsv reads", false, "\(error)")
 }
 
+// The installer's step lines, from a real install's stdout (the sample gui/core reads too).
+do {
+    let sample = try String(contentsOf: fixtures.appendingPathComponent("install-steps.txt"), encoding: .utf8)
+    let steps = sample.components(separatedBy: "\n").compactMap(Step.parse)
+    check("the sample gives four steps and a rollback", steps == [
+        Step(number: 1, total: 4, id: "prepare", title: "Prepare the new images"),
+        Step(number: 2, total: 4, id: "replace", title: "Replace the running stack"),
+        Step(number: 3, total: 4, id: "connect", title: "Wait for Tor to connect"),
+        Step(number: 4, total: 4, id: "confirm", title: "Confirm that DNS answers"),
+        Step(number: nil, total: nil, id: "rollback", title: "Put the earlier stack back"),
+    ], "\(steps)")
+    let others = [
+        "",
+        "▸ Preparing generation 20261231T011018Z-0123456789ab (source checkout; previous none, rollback none)",
+        "Step 1/4 prepare: Prepare the new images",
+        " ▸ Step 1/4 prepare: Prepare the new images",
+        "▸ Step 1/4 prepare",
+        "▸ Step 1/4 prepare: ",
+        "▸ Step 1/4: Prepare",
+        "▸ Step 0/4 prepare: Prepare",
+        "▸ Step 5/4 prepare: Prepare",
+        "▸ Step +1/4 prepare: Prepare",
+        "▸ Step 1/x prepare: Prepare",
+        "▸ Step 1 prepare: Prepare",
+        "▸ Step 1/4 Pre pare: Prepare",
+        "▸ Step 99999999999/99999999999 prepare: Prepare",
+        "▸ Step : Prepare",
+    ]
+    check("every other line is no step", others.allSatisfy { Step.parse($0) == nil },
+          "\(others.filter { Step.parse($0) != nil })")
+    check("a step's title may hold a colon", Step.parse("▸ Step 2/3 x-y: a: b") == Step(number: 2, total: 3, id: "x-y", title: "a: b"))
+} catch {
+    check("install-steps.txt reads", false, "\(error)")
+}
+
 // The level, first match wins (spec section 3).
 check("installed is ok", Level.of(okStatus) == .ok)
 check("the stale fixture is stale", Level.of(staleStatus) == .stale)

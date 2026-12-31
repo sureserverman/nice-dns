@@ -44,6 +44,8 @@ $IP_OUT"
 
 t_an_install_names_each_step_once_and_in_order() {
   local plat
+  assert_eq "$(is_expect "$IS_1" "$IS_2" "$IS_3" "$IS_4" "$IS_BACK")" \
+    "$(is_lines "$(cat "$NICE_DNS_ROOT/gui/share/fixtures/install-steps.txt")")" "the sample the UIs are tested with holds these lines"
   dt_select_platforms
   for plat in $DT_PLATS; do
     (
