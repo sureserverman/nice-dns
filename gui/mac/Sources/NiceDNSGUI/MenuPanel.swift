@@ -1,8 +1,9 @@
-// The menu-bar panel: what the status item opens. A compact status header,
-// the path as one line, the bridges switch with its cost, the three
-// everyday actions, then Open nice-dns and Quit. It draws a subset of the
-// window's places and reads the same model, so it can never disagree with
-// the window. While an action runs its header says so and its controls wait.
+// The menu-bar panel: what the status item opens. The window's headline and
+// problem card, the path as one line, the bridges switch with its cost, the
+// everyday actions, then the ways to the window and to Settings, and Quit. Its
+// words are the kit's (`panelBody`), so it can never disagree with the window,
+// and it has no control the window lacks. While an action runs its header says
+// so and its controls wait.
 import AppKit
 import NiceDNSKit
 import SwiftUI
@@ -12,13 +13,19 @@ struct MenuPanel: View {
     /// Closes the popover (Open, Quit and the actions that leave the app).
     let close: () -> Void
     let openWindow: () -> Void
+    let openSettings: () -> Void
 
     static let width: CGFloat = 360
 
     var body: some View {
+        let p = model.panel
         VStack(alignment: .leading, spacing: 0) {
-            header
+            header(p.header)
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+            if let c = p.card {
+                ProblemCardView(model: model, card: c)
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+            }
             if let s = model.status {
                 pathText(s)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -28,19 +35,28 @@ struct MenuPanel: View {
                     .accessibilityLabel("Path: \(pathLine(s))")
             }
             Divider()
-            if let s = model.status {
+            if model.installed {
+                if p.differentVersion {
+                    // It is installed from the window's banner.
+                    PanelRow(title: "A different version is available", symbol: "chevron.right") { close(); openWindow() }
+                }
                 bridges
-                PanelRow(title: "Run Checks Now", enabled: !model.busy) { model.request(Placement.healthRun) }
-                PanelRow(title: "Open Pi-hole Admin", symbol: "arrow.up.right.square", enabled: !model.busy) {
+                if p.runChecks {
+                    PanelRow(title: "Run checks", enabled: !model.busy) { model.request(Placement.healthRun) }
+                }
+                PanelRow(title: "Open Pi-hole admin", symbol: "arrow.up.right.square", enabled: !model.busy) {
                     model.request(Placement.openAdmin)
                     close()
                 }
-                PanelRow(title: "Restart the Stack", enabled: !model.busy) { model.request(Placement.restart) }
+                if p.card?.fix?.id != Placement.restart {
+                    PanelRow(title: "Restart everything", enabled: !model.busy) { model.request(Placement.restart) }
+                }
             } else if model.notInstalled && model.keptSource {
                 PanelRow(title: "Install nice-dns", enabled: !model.busy) { model.request(Placement.install) }
             }
             Divider()
             PanelRow(title: "Open nice-dns", shortcut: "⌘O") { close(); openWindow() }
+            if model.installed { PanelRow(title: "Settings…", shortcut: "⌘,") { close(); openSettings() } }
             PanelRow(title: "Quit", shortcut: "⌘Q") { close(); NSApp.terminate(nil) }
         }
         .padding(.bottom, 6)
@@ -48,20 +64,23 @@ struct MenuPanel: View {
         .tint(Palette.accent)
     }
 
-    /// The hero, compact. While an action runs: a spinner and its present-tense title.
-    @ViewBuilder private var header: some View {
+    /// The headline, compact. While an action runs: a spinner, its present-tense
+    /// title and the step it is in.
+    private func header(_ h: Hero) -> some View {
         HStack(alignment: .center, spacing: 12) {
             if model.busy {
                 ProgressView().controlSize(.regular).frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(runningTitle(model.paneID)).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    if !model.paneLatest.isEmpty {
+                    if let s = model.paneProgress.current {
+                        Text("Step \(s.n) of \(s.of): \(s.title)").font(.system(size: 12)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !model.paneLatest.isEmpty {
                         Text(model.paneLatest).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.tail)
                     }
                 }
             } else {
-                let h = model.hero
                 ZStack {
                     Circle().fill(Palette.tint(h.level.tone))
                     Image(systemName: h.level.heroSymbol).font(.system(size: 20)).foregroundStyle(Palette.icon(h.level.tone))
@@ -70,8 +89,8 @@ struct MenuPanel: View {
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(h.title).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    if !h.brief.isEmpty {
-                        Text(h.brief).font(.system(size: 12)).foregroundStyle(.secondary)
+                    if !h.subtitle.isEmpty {
+                        Text(h.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

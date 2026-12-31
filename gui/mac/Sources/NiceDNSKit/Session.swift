@@ -60,6 +60,39 @@ public func ago(_ epoch: UInt64, now: UInt64) -> String {
     }
 }
 
+/// What the menu-bar panel says of a status: the window's headline and its
+/// problem card.
+public struct PanelBody: Equatable {
+    public var header: Hero
+    public var card: ProblemCard?
+    /// The panel's Run checks row: where the window's headline has the button.
+    public var runChecks: Bool
+    /// A row that leads to the window's banner.
+    public var differentVersion: Bool
+
+    /// A header alone: nothing is installed, or the status cannot be shown.
+    public init(header: Hero) {
+        self.header = header
+        card = nil
+        runChecks = false
+        differentVersion = false
+    }
+}
+
+public func panelBody(_ view: StatusView, now: UInt64) -> PanelBody {
+    switch view {
+    case .installed(let s), .unreadable(let s):
+        let page = pageBody(s, now: now)
+        var p = PanelBody(header: page.header)
+        p.card = page.card
+        p.runChecks = page.runChecks
+        p.differentVersion = page.differentVersion
+        return p
+    case .error, .notInstalled:
+        return PanelBody(header: hero(view, now: now))
+    }
+}
+
 /// The menu-bar glyph's colour: a view of `Level` (the symbol is
 /// `Level.menuSymbol`, so the state does not rest on colour alone).
 public enum Glyph: String, Equatable {

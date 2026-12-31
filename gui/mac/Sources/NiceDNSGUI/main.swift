@@ -82,7 +82,7 @@ func screenshot(_ path: String, _ picture: Picture = .main) -> Int32 {
     case .panel, .statusItems:
         // The popover draws its own material; the hook stands in for it with the window colour.
         let h: NSView = picture == .panel
-            ? NSHostingView(rootView: MenuPanel(model: model, close: {}, openWindow: {}).background(Color(nsColor: .windowBackgroundColor)))
+            ? NSHostingView(rootView: MenuPanel(model: model, close: {}, openWindow: {}, openSettings: {}).background(Color(nsColor: .windowBackgroundColor)))
             : NSHostingView(rootView: StatusItemSheet().background(Palette.window))
         w = NSWindow(contentRect: NSRect(origin: .zero, size: h.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
         w.contentView = h

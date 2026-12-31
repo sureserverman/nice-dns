@@ -174,6 +174,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// What the menu-bar panel says.
+    var panel: PanelBody {
+        if case .status(let v) = page { return panelBody(v, now: now) }
+        return PanelBody(header: hero)
+    }
+
     /// The bridges switch: what the user asked for while it runs, else what
     /// the status says (absent or anything but `off` is on, as the command reads it).
     var bridgesOn: Bool { bridgesPending ?? (status?.bridges.mode != "off") }

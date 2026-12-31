@@ -17,14 +17,11 @@ public struct Hero: Equatable {
     public var level: Level
     public var title: String
     public var subtitle: String
-    /// The subtitle in the panel's narrow header: at level ok only "Checked {ago}."
-    public var brief: String
 
-    public init(level: Level, title: String, subtitle: String, brief: String? = nil) {
+    public init(level: Level, title: String, subtitle: String) {
         self.level = level
         self.title = title
         self.subtitle = subtitle
-        self.brief = brief ?? subtitle
     }
 
     /// The hero while the first read is under way.
@@ -61,8 +58,7 @@ public func hero(_ s: Status, now: UInt64) -> Hero {
     switch level {
     case .ok:
         return Hero(level: level, title: "DNS is protected",
-                    subtitle: sentence("Every lookup leaves through Tor.", checked.map { "Checked \($0)." }),
-                    brief: checked.map { "Checked \($0)." })
+                    subtitle: sentence("Every lookup leaves through Tor.", checked.map { "Checked \($0)." }))
     case .attention:
         let bad = notHealthy(s)
         let onion = s.obs.first { $0.name == "route:cloudflare-onion" }

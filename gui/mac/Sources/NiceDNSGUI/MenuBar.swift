@@ -27,7 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.behavior = .transient
         popover.delegate = self
         let host = NSHostingController(rootView: MenuPanel(model: model, close: { [weak self] in self?.popover.performClose(nil) },
-                                                           openWindow: { [weak self] in self?.openWindow() }))
+                                                           openWindow: { [weak self] in self?.openWindow() },
+                                                             openSettings: { [weak self] in self?.openSettings() }))
         // The popover is as tall as the panel's content.
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host

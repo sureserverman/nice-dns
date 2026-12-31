@@ -762,8 +762,7 @@ check("the hero symbols", Level.ok.heroSymbol == "checkmark.shield" && Level.att
 
 // The hero's copy.
 let heroOK = hero(okStatus, now: nowFresh)
-check("the ok hero", heroOK.title == "DNS is protected" && heroOK.subtitle == "Every lookup leaves through Tor. Checked just now."
-      && heroOK.brief == "Checked just now.", "\(heroOK)")
+check("the ok hero", heroOK.title == "DNS is protected" && heroOK.subtitle == "Every lookup leaves through Tor. Checked just now.", "\(heroOK)")
 let heroBackup = hero(oneRouteDown, now: nowFresh)
 check("the backup-route hero", heroBackup.title == "DNS works, on a backup route"
       && heroBackup.subtitle == "The Cloudflare onion route is not answering. Lookups still leave through Tor.", "\(heroBackup)")
@@ -917,7 +916,7 @@ check("the dialog title and body of a switch (spec 9)",
 // 16-hex string: all of that is in a check's row, on demand.
 do {
     let b = pageBody(okStatus, now: nowFresh)
-    let text = [b.header.title, b.header.subtitle, b.header.brief, b.path.sentence, b.path.footer, bridgesSubtitle(on: true),
+    let text = [b.header.title, b.header.subtitle, b.path.sentence, b.path.footer, bridgesSubtitle(on: true),
                 autoChecksSubtitle(okStatus, on: true), adminSubtitle(okStatus), b.lastRepairTitle, b.lastRepairText, pathLine(okStatus)].joined(separator: "\n")
     check("the page says no 'healthy' and no 'generation'", !text.lowercased().contains("healthy") && !text.lowercased().contains("generation"), text)
     check("the page shows no 16-hex string", text.range(of: "[0-9a-f]{16}", options: .regularExpression) == nil, text)
@@ -925,11 +924,32 @@ do {
           b.checks.contains { $0.record.contains("healthy") && $0.reason.contains("generation") })
 }
 
+// The panel says what the window says, for every fixture and every problem.
+do {
+    var said = 0
+    for f in try FileManager.default.contentsOfDirectory(atPath: fixtures.path).sorted() where f.hasPrefix("status-") && f.hasSuffix(".tsv") {
+        let v = view(f, f == "status-not-installed.tsv" ? 1 : 0)
+        let p = panelBody(v, now: nowFresh)
+        guard case .installed(let s) = v else {
+            check("the panel on \(f): the headline and no card", p.header == hero(v, now: nowFresh) && p.card == nil && !p.runChecks, "\(p)")
+            continue
+        }
+        let w = pageBody(s, now: nowFresh)
+        check("the panel on \(f): the window's title, meaning and button", p.header == w.header && p.card == w.card
+              && p.runChecks == w.runChecks && p.differentVersion == w.differentVersion, "\(p)")
+        if w.card != nil { said += 1 }
+    }
+    check("some fixture has a card to compare", said >= 3, "\(said)")
+} catch {
+    check("the panel's fixtures read", false, "\(error)")
+}
+
 // The menu-bar app: a panel in place of the menu, with the quit guard and the bundle watch kept.
 do {
     let gui = share.deletingLastPathComponent().appendingPathComponent("mac/Sources/NiceDNSGUI", isDirectory: true)
     let bar = try String(contentsOf: gui.appendingPathComponent("MenuBar.swift"), encoding: .utf8)
     let panel = try String(contentsOf: gui.appendingPathComponent("MenuPanel.swift"), encoding: .utf8)
+    let model = try String(contentsOf: gui.appendingPathComponent("Model.swift"), encoding: .utf8)
     check("the status item opens an NSPopover panel, not an NSMenu", bar.contains("NSPopover()") && bar.contains("NSHostingController(rootView: MenuPanel")
           && !bar.contains("NSMenu(") && !bar.contains("submenu") && !bar.contains("menuNeedsUpdate"))
     check("the quit guard refuses once and the bundle watch is kept",
@@ -937,6 +957,9 @@ do {
           && bar.contains("return .terminateCancel") && bar.contains("bundleWatch.tick(programExists: exists, busy: self.model.busy)"))
     check("a failed action opens the window, a question already does (D4)",
           bar.contains("model.$failureCount") && bar.contains("model.$confirm"))
+    check("the panel draws the window's card and takes its words from the kit",
+          panel.contains("let p = model.panel") && model.contains("return panelBody(v, now: now)")
+          && panel.contains("ProblemCardView(model: model, card: c)") && !panel.contains("model.hero"))
     check("the panel names its four actions through Placement and no selector",
           ["Placement.healthRun", "Placement.openAdmin", "Placement.restart", "Placement.install"].allSatisfy { panel.contains($0) }
           && !panel.contains("StackChoice"))
