@@ -142,6 +142,42 @@ The last line on stdout is the answer; the installer's own output comes before i
 | 2 | — | A usage error (no word, an unknown word, or more than two), with nothing on stdout. Nothing ran. |
 | 3 | — | The install failed (stderr: `the switch did not happen`, and which proxy or Pi-hole still runs): the installer kept or restored the running stack. |
 
+## The installer's step lines
+
+`nice-dns install`, `reinstall`, `update` and `switch`, and the install
+scripts themselves, name their steps on stdout, on Linux and macOS alike.
+Each line is printed once, when its step starts, among the installer's other
+output:
+
+```text
+▸ Step 1/4 prepare: Prepare the new images
+▸ Step 2/4 replace: Replace the running stack
+▸ Step 3/4 connect: Wait for Tor to connect
+▸ Step 4/4 confirm: Confirm that DNS answers
+▸ Step rollback: Put the earlier stack back
+```
+
+The form is `▸ Step <n>/<total> <id>: <title>`, or `▸ Step <id>: <title>` for
+a step outside the count. The ids are the contract; a title is for people.
+
+- The stack is untouched until `replace`. On macOS the images are built
+  inside `replace`.
+- A failure ends the steps: the last one named is where it happened. From
+  `replace` until DNS is confirmed, `rollback` follows it, and then the error
+  on stderr. A first
+  install prints `rollback` too, though it has no earlier stack: it takes the
+  new one away.
+- No line says that the last step ended. The exit code does.
+- `update` and `switch` print their answer after the installer's output, so
+  it is still the last line on stdout. An `update` or a `switch` that installs
+  nothing prints no step line, nor does an install script older than this
+  section.
+
+`gui/core` (`steps.rs`, a Rust crate with no toolkit in it) reads these lines
+for the Linux UIs, and also the status rows, the action table and the check
+table; `gui/mac/Sources/NiceDNSKit` does the same in Swift. Both are tested
+against `gui/share/fixtures/install-steps.txt`, an installer's own stdout.
+
 ## Consumers: `nice-dns-gui` (Linux)
 
 `nice-dns-gui` (`gui/linux`, GTK 4 and libadwaita; installed by the Linux
