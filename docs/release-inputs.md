@@ -13,6 +13,12 @@ It also lists the interfaces each proxy image provides and the ones this tree
 requires. It is data, parsed by `lib/install.sh` and
 `scripts/update-images-lock.sh`, never sourced.
 
+Two images on macOS are not in the lock: the ones Apple's `container` runtime
+needs for itself, its init image (`vminit`) and its builder. Each version of
+the runtime names its own, by tag, and fetches them from Apple's registry
+(`ghcr.io/apple`). An install takes the same tags the same way, only when they
+are missing, and before it interrupts anything.
+
 ## What an install checks, before it interrupts anything
 
 1. The lock parses: schema line, known row kinds, `sha256:` digests.
