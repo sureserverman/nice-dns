@@ -4,23 +4,26 @@
 // so KitCheck tests it.
 import Foundation
 
-/// The one place an action of the table is drawn (GUI spec section 10).
+/// The one place an action of the table is drawn. The problem card and the
+/// menu-bar panel repeat a few of them.
 public enum Place: String, CaseIterable, CustomStringConvertible {
-    /// The status header: one component, drawn in Overview and in Checks.
+    /// The headline's Run checks button.
     case statusHeader
-    /// The update row: one component, drawn in Overview and in Setup.
+    /// Settings' updates row.
     case updateRow
+    /// The banner on the page.
+    case updateBanner
     /// The bridges switch (the window's toggle, the panel's too).
     case bridgesSwitch
-    /// Overview's Pi-hole admin row (its buttons run no command).
+    /// The page's Pi-hole admin row (its buttons run no command).
     case adminRow
-    /// Checks' "Check and repair automatically" switch.
+    /// The page's "Check and repair automatically" switch.
     case autoChecks
-    /// Checks' Automatic repairs header.
+    /// The recent failures, under the last repair.
     case repairsHeader
-    /// A choice of the proxy or the Pi-hole selector.
+    /// A choice of the proxy or the Pi-hole selector, in Settings.
     case selector
-    /// Setup's Maintenance rows.
+    /// Settings' Maintenance rows.
     case maintenance
     /// The not-installed page's Install button.
     case installView
@@ -32,9 +35,9 @@ public enum Placement {
     // The ids the views draw. The views name them only through these
     // constants, never as string literals (KitCheck reads the view sources for
     // that), so `declared` is what they draw.
-    /// The status header's button.
+    /// The headline's button.
     public static let healthRun = "health-run"
-    /// The update row's two buttons.
+    /// Look for an update; install it.
     public static let updateCheck = "update-check"
     public static let update = "update"
     /// The bridges switch: on, off.
@@ -46,7 +49,7 @@ public enum Placement {
     /// The automatic-checks switch: on, off.
     public static let healthStart = "health-start"
     public static let healthStop = "health-stop"
-    /// The Automatic repairs link.
+    /// The recent failures' button.
     public static let failures = "failures"
     /// Maintenance.
     public static let restart = "restart"
@@ -60,7 +63,8 @@ public enum Placement {
     /// twice. KitCheck and the tests refuse both.
     public static let declared: [(place: Place, ids: [String])] = [
         (.statusHeader, [healthRun]),
-        (.updateRow, [updateCheck, update]),
+        (.updateRow, [updateCheck]),
+        (.updateBanner, [update]),
         (.bridgesSwitch, [bridgesOn, bridgesOff]),
         (.adminRow, [openAdmin, showPasswordPath]),
         (.autoChecks, [healthStart, healthStop]),
@@ -142,7 +146,7 @@ public struct StackChoice: Equatable {
         return v.flatMap { choices.contains($0) ? $0 : nil }
     }
 
-    /// The row's subtitle in Setup.
+    /// The row's subtitle in Settings.
     public var subtitle: String {
         switch kind {
         case .proxy: return "HAProxy is the default. socat is lighter."

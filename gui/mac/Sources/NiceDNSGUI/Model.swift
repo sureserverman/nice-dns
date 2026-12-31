@@ -63,12 +63,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var paneRows: [PaneRow] = []
     @Published private(set) var paneResult = ""
     @Published private(set) var paneOK = true
+    /// How the command ended; `.line` while it runs.
+    private(set) var paneEnd = CommandEvent.line(.stdout, "")
     /// The bar's title once the action ended: its own last line, or "{label}: finished".
     @Published private(set) var paneResultTitle = ""
     /// The outcome line, or for a switch the sentence that says it did not happen.
     @Published private(set) var paneDetail = ""
     /// The command's latest output line, for the running bar.
     @Published private(set) var paneLatest = ""
+    /// The steps it announced.
+    @Published private(set) var paneProgress = Progress()
     @Published private(set) var paneStarted: Date?
     @Published private(set) var paneElapsed = 0
     /// The output drawer; it opens by itself when an action fails.
@@ -345,6 +349,7 @@ final class AppModel: ObservableObject {
         paneText = ""
         paneRows = []
         paneLatest = ""
+        paneProgress = Progress()
         paneStarted = Date()
         paneElapsed = 0
         outputOpen = false
@@ -370,6 +375,7 @@ final class AppModel: ObservableObject {
         paneText = r.paneText
         paneRows = zip(r.paneLines, r.paneKinds).enumerated().map { PaneRow(id: $0.offset, text: $0.element.0, kind: $0.element.1) }
         paneLatest = r.outputLines.last ?? ""
+        paneProgress = r.progress
     }
 
     private func ended(_ r: ActionRun) {
@@ -378,6 +384,7 @@ final class AppModel: ObservableObject {
         current = nil
         paneElapsed = Int(Date().timeIntervalSince(paneStarted ?? Date()))
         paneResult = r.said ?? ""
+        paneEnd = r.end ?? paneEnd
         paneOK = r.end.map { succeeded(id: r.id, end: $0) } ?? false
         paneResultTitle = resultTitle(r.id, lines: r.lastStdoutLine.map { [$0] } ?? [])
         paneDetail = paneOK ? paneResult : (StackChoice.failedNotice(for: r.id, said: paneResult) ?? paneResult)

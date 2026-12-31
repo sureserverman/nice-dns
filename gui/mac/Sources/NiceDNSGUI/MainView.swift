@@ -12,6 +12,7 @@ struct MainView: View {
     var body: some View {
         let b = pageBody(status, now: model.now)
         VStack(alignment: .leading, spacing: 18) {
+            if b.differentVersion { UpdateBanner(model: model) }
             Headline(model: model, page: b)
             if let c = b.card { ProblemCardView(model: model, card: c) }
             if !status.unreadable.isEmpty { unreadable }
@@ -99,6 +100,23 @@ struct MainView: View {
                 }
             }
         }
+    }
+}
+
+/// The branch has a different version. The one place to install it.
+struct UpdateBanner: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle").font(.system(size: 17)).foregroundStyle(Palette.icon(.ok)).accessibilityHidden(true)
+            Text("A different version is available").font(.system(size: 14, weight: .medium))
+            Spacer(minLength: 12)
+            Button("Install…") { model.request(Placement.update) }.disabled(model.busy)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.tint(.ok)))
+        .accessibilityElement(children: .contain)
     }
 }
 

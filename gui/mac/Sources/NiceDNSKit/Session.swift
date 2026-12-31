@@ -22,12 +22,19 @@ public func outcome(id: String, end: CommandEvent, lines: [String]) -> String {
         case ("update-check", 1): return "unknown (exit 1)"
         case ("update", 11): return "installed, but the check afterwards did not say current (exit 11)"
         case (_, 0): return "finished (exit 0)"
+        case _ where foundSomething(id: id, end: end): return "finished with a finding (exit 1)"
         default: return "failed (exit \(c))"
         }
     case .exit(.signal(let s)): return "stopped by signal \(s)"
     case .failed(let m): return "could not run: \(m)"
     case .line: return "still running"
     }
+}
+
+/// Checks that ran to their end and were not all clean: `nice-dns-health run`
+/// exits 1 then. No success, but not unfinished either.
+func foundSomething(id: String, end: CommandEvent) -> Bool {
+    id == Placement.healthRun && end == .exit(.code(1))
 }
 
 /// Whether an action's end counts as success: exit 0, 10 for `update-check`
@@ -85,6 +92,8 @@ public final class ActionRun {
     /// (docs/cli-contract.md). stderr is read apart and can land after it.
     public private(set) var lastStdoutLine: String?
     public private(set) var end: CommandEvent?
+    /// The steps the command announced on stdout.
+    public private(set) var progress = Progress()
     private var running: RunningCommand?
 
     /// How many output lines are kept for `outcome`; the pane keeps all.
@@ -124,6 +133,7 @@ public final class ActionRun {
                     let shown = text.split(separator: "\r", omittingEmptySubsequences: true).last.map(String.init) ?? ""
                     outputLines.append(shown)
                     if outputLines.count > ActionRun.keep { outputLines.removeFirst() }
+                    if stream == .stdout, let s = Step.parse(shown) { progress.enter(s) }
                     if stream == .stdout && !shown.trimmingCharacters(in: .whitespaces).isEmpty { lastStdoutLine = shown }
                     appendPane(shown, stream == .stderr ? .stderr : .stdout)
                     onChange(self)

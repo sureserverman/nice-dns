@@ -226,6 +226,48 @@ check("a failed action keeps its output and its exit",
       failedRun.paneText.hasPrefix("$ \(fakebin)/nice-dns restart\n") && failedRun.paneText.contains("a line on stderr")
       && failedRun.said == "failed (exit 3)" && failedRun.exitStatus == 3, failedRun.paneText)
 
+// The steps an install announces, through a real subprocess.
+func stepRun(failAt n: Int?) -> ActionRun {
+    var env = fakeEnv.merging(["NICE_DNS_FAKE_STEPS": "1", "NICE_DNS_FAKE_PACE": "0"]) { $1 }
+    if let n { env["NICE_DNS_FAKE_FAIL"] = "\(n)" }
+    let run = ActionRun(id: "reinstall")
+    let done = DispatchSemaphore(value: 0)
+    run.start(choices: Choices(variant: "socat", pihole: "standard", branch: "main"), environment: env, queue: DispatchQueue(label: "kitcheck.steps")) { r in
+        if r.end != nil { done.signal() }
+    }
+    _ = done.wait(timeout: .now() + 30)
+    return run
+}
+do {
+    let p = stepRun(failAt: 3).progress
+    check("a failure in step 3 names step 3", p.stopped == "It stopped in step 3 of 4: Wait for Tor to connect.", p.stopped ?? "nothing")
+    let drawn = p.rows(failed: true).map { "\($0.sign.rawValue) \($0.title)" }
+    check("the list says what was done, where it stopped and that the earlier stack was put back",
+          drawn == ["done 1. Prepare the new images", "done 2. Replace the running stack", "failed 3. Wait for Tor to connect",
+                    "todo 4. Confirm that DNS answers", "ended Put the earlier stack back"], "\(drawn)")
+    check("while it rolls back, that is what runs now", p.rows(failed: false).map(\.sign) == [.done, .done, .failed, .todo, .now])
+    let ok = stepRun(failAt: nil)
+    check("a run that works ends in its last step", ok.exitStatus == 0 && ok.progress.current?.n == 4 && ok.progress.rollback == nil)
+    var early = Progress()
+    check("nothing is listed before a step is announced", early.rows(failed: false).isEmpty && early.stopped == nil)
+    early.enter(Step(number: 1, total: 4, id: "prepare", title: "Prepare the new images"))
+    check("the steps to come are named from the first one on", early.rows(failed: false).map(\.sign) == [.now, .todo, .todo, .todo]
+          && early.rows(failed: false).last?.title == "4. Confirm that DNS answers")
+    var other = Progress()
+    other.enter(Step(number: 2, total: 4_000_000_000, id: "x", title: "Second"))
+    check("an unknown count is kept short", other.rows(failed: false).count == 20 && other.rows(failed: false)[1].title == "2. Second")
+    check("the note promises the earlier stack back, except for a first install",
+          stepsNote("reinstall") == "If a step fails, your current setup comes back." && stepsNote("install") == "")
+}
+
+// `nice-dns-health run` exits 1 when a check is not clean: it did finish.
+check("checks that ran and found a fault are not called unfinished",
+      failedTitle("health-run", .exit(.code(1))) == "Not every check passed"
+      && outcome(id: "health-run", end: .exit(.code(1)), lines: []) == "finished with a finding (exit 1)"
+      && failedTitle("health-run", .exit(.code(130))) == "Run checks did not finish"
+      && outcome(id: "health-run", end: .exit(.code(2)), lines: []) == "failed (exit 2)"
+      && !succeeded(id: "health-run", end: .exit(.code(1))))
+
 // --- Stage 1 gate round 1 -------------------------------------------------
 
 // A command that leaves a process behind holding its output: the exit comes
@@ -355,9 +397,26 @@ do {
 for id in ["proxy-haproxy", "proxy-socat", "pihole-standard", "pihole-hardened"] {
     check("\(id) is a selector's choice", Placement.place(of: id) == .selector)
 }
-check("each shared component is one place: the status header, the update row",
+check("running the checks, looking for an update and installing one each have their place",
       Placement.place(of: "health-run") == .statusHeader && Placement.place(of: "update-check") == .updateRow
-      && Placement.place(of: "update") == .updateRow)
+      && Placement.place(of: "update") == .updateBanner)
+
+// And in the sources: outside the menu panel, which repeats a few of them, a
+// button for each action is drawn once.
+do {
+    let gui = share.deletingLastPathComponent().appendingPathComponent("mac/Sources/NiceDNSGUI", isDirectory: true)
+    let views = ["MainView.swift", "SettingsView.swift", "WindowView.swift", "Components.swift", "ActionBar.swift", "Windows.swift", "MenuBar.swift"]
+    let text = try views.map { try String(contentsOf: gui.appendingPathComponent($0), encoding: .utf8) }
+    for name in ["healthRun", "updateCheck", "update", "openAdmin", "showPasswordPath", "failures", "restart", "reinstall", "uninstall", "install"] {
+        let call = try NSRegularExpression(pattern: "request\\(Placement\\.\(name)\\b")
+        let found = zip(views, text).flatMap { v, t in Array(repeating: v, count: call.numberOfMatches(in: t, range: NSRange(t.startIndex..., in: t))) }
+        check("one button in the window or in Settings runs \(name)", found.count == 1, "\(found)")
+    }
+    // The component that draws the update is on the page and not in Settings.
+    check("the banner is the page's alone", text[0].contains("UpdateBanner(") && !text[1].contains("UpdateBanner(") && !text[1].contains("Placement.update)"))
+} catch {
+    check("the view sources read for the places", false, "\(error)")
+}
 check("the switches, the admin row, the repairs link, maintenance and install each have their place",
       Placement.place(of: "bridges-on") == .bridgesSwitch && Placement.place(of: "bridges-off") == .bridgesSwitch
       && Placement.place(of: "health-start") == .autoChecks && Placement.place(of: "health-stop") == .autoChecks
@@ -792,20 +851,22 @@ check("the same target moved again after ready is a line of its own", repairRows
 // The update row, Settings and the action bar.
 check("update auto is parsed", okStatus.update.auto == "loaded")
 check("an install never checked says Not checked yet",
-      updateRowText(okStatus, now: nowFresh) == UpdateRowText(title: "Not checked yet", subtitle: nil, button: .check, commit: nil))
+      updateRowText(okStatus, now: nowFresh) == UpdateRowText(title: "Not checked yet", subtitle: nil))
 let avail = updateRowText(updateStatus, now: 1794251900 + 21 * 60)
-check("an available update names the branch, the commit and when, and offers Install",
-      avail == UpdateRowText(title: "Update available", subtitle: "Branch main is now at 0f6a6e7c3d2b, found 21 min ago.", button: .install, commit: "0f6a6e7c3d2b"), "\(avail)")
+check("with a different version, Settings says when it was looked for and the banner says the rest",
+      avail == UpdateRowText(title: "Updates", subtitle: "Last checked 21 min ago. nice-dns checks twice a day."), "\(avail)")
+check("only the banner says that a different version exists", pageBody(updateStatus, now: nowFresh).differentVersion
+      && !pageBody(okStatus, now: nowFresh).differentVersion && pageBody(updateStatus, now: nowFresh).level == .ok)
 let currentRow = tweak(okStatus) { $0.update.result = .current; $0.update.neverChecked = false; $0.update.checkedAt = 1000 }
 check("up to date keeps the twice-a-day sentence while auto is loaded",
-      updateRowText(currentRow, now: 1600) == UpdateRowText(title: "Up to date", subtitle: "Branch main, checked 10 min ago. nice-dns checks twice a day.", button: .check, commit: nil))
+      updateRowText(currentRow, now: 1600) == UpdateRowText(title: "Up to date", subtitle: "Branch main, checked 10 min ago. nice-dns checks twice a day."))
 check("and drops it when auto is stopped",
       updateRowText(tweak(currentRow) { $0.update.auto = "stopped" }, now: 1600).subtitle == "Branch main, checked 10 min ago.")
 check("an unknown answer says Could not check, with when it was tried",
       updateRowText(tweak(okStatus) { $0.update.neverChecked = false; $0.update.checkedAt = 1000 }, now: 1600)
-        == UpdateRowText(title: "Could not check for updates", subtitle: "Last tried 10 min ago.", button: .check, commit: nil))
+        == UpdateRowText(title: "Could not check for updates", subtitle: "Last tried 10 min ago."))
 check("the version row", versionRow(okStatus).title == "Installed 9 November 2026"
-      && versionRow(okStatus).subtitle == "Branch main, source commit unknown"
+      && versionRow(okStatus).subtitle == "Branch main"
       && versionRow(updateStatus).subtitle == "Branch main at 4b5432d1e0a9", "\(versionRow(okStatus))")
 check("the build details carry the generation and the lock", buildDetails(okStatus).contains("generation: 20261109T180318Z-nogit0000000\n")
       && buildDetails(okStatus).contains("lock: sha256:90abe91") && buildDetails(okStatus).contains("helper: 0.1.1"))
@@ -835,7 +896,7 @@ check("no backup route ready says 0 backup routes are ready, and a selected rout
       && lookupPath(tweak(okStatus) { setVerdict(&$0, "route:cloudflare-onion", "unhealthy") }).footer
         == "The Cloudflare onion route is selected but not answering. 3 backup routes are ready.")
 check("failed titles use the sentence-case button label",
-      failedTitle("restart") == "Restart did not finish" && failedTitle("health-run") == "Run checks did not finish"
+      failedTitle("restart", .exit(.code(1))) == "Restart did not finish"
       && runningTitle("update-check") == "Checking for updates" && runningTitle("failures") == "Reading recent failures")
 check("an attention verdict with nothing to blame says the last check was not clean",
       hero(tweak(okStatus) { $0.controller.verdict = "INDETERMINATE [x]" }, now: nowFresh).title == "DNS works, but the last check was not clean"

@@ -95,9 +95,9 @@ final class OverviewTests: XCTestCase {
     func testUpdateRowText() {
         XCTAssertEqual(updateRowText(ok, now: now).title, "Not checked yet")
         let a = updateRowText(update, now: 1794251900 + 21 * 60)
-        XCTAssertEqual(a.title, "Update available")
-        XCTAssertEqual(a.subtitle, "Branch main is now at 0f6a6e7c3d2b, found 21 min ago.")
-        XCTAssertEqual(a.button, .install)
+        XCTAssertEqual(a.title, "Updates")
+        XCTAssertEqual(a.subtitle, "Last checked 21 min ago. nice-dns checks twice a day.")
+        XCTAssertTrue(pageBody(update, now: now).differentVersion)
         let cur = tweak(ok) { $0.update.result = .current; $0.update.neverChecked = false; $0.update.checkedAt = 1000 }
         XCTAssertEqual(updateRowText(cur, now: 1600).subtitle, "Branch main, checked 10 min ago. nice-dns checks twice a day.")
         XCTAssertEqual(updateRowText(tweak(cur) { $0.update.auto = "stopped" }, now: 1600).subtitle, "Branch main, checked 10 min ago.")

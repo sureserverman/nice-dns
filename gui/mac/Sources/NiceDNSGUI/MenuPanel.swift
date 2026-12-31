@@ -29,10 +29,6 @@ struct MenuPanel: View {
             }
             Divider()
             if let s = model.status {
-                if s.update.result == .available {
-                    UpdateRowView(model: model, status: s)
-                    Divider()
-                }
                 bridges
                 PanelRow(title: "Run Checks Now", enabled: !model.busy) { model.request(Placement.healthRun) }
                 PanelRow(title: "Open Pi-hole Admin", symbol: "arrow.up.right.square", enabled: !model.busy) {

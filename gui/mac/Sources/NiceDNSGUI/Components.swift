@@ -170,21 +170,15 @@ struct ProblemCardView: View {
 
 // MARK: Update row
 
-/// The update row.
+/// Settings' updates row: when it was last looked for, and Check now.
 struct UpdateRowView: View {
     @ObservedObject var model: AppModel
     let status: Status
 
     var body: some View {
         let t = updateRowText(status, now: model.now)
-        ControlRow(title: t.title, subtitle: t.subtitle, commit: t.commit) {
-            switch t.button {
-            case .check:
-                Button("Check now") { model.request(Placement.updateCheck, from: .settings) }.disabled(model.busy)
-            case .install:
-                Button("Install…") { model.request(Placement.update) }
-                    .buttonStyle(SuggestedButtonStyle()).disabled(model.busy)
-            }
+        ControlRow(title: t.title, subtitle: t.subtitle) {
+            Button("Check now") { model.request(Placement.updateCheck, from: .settings) }.disabled(model.busy)
         }
         .help(absoluteTime(status.update.checkedAt))
     }

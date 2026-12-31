@@ -64,6 +64,8 @@ public struct PageBody: Equatable {
     public var lastRepairTitle: String
     public var lastRepairText: String
     public var repairs: [RepairRow]
+    /// The banner: the branch has a different version.
+    public var differentVersion = false
 
     /// The checks a step opens; those of no step with nil.
     public func checks(of step: PathNodeID?) -> [CheckRow] {
@@ -83,7 +85,7 @@ public func pageBody(_ s: Status, now: UInt64) -> PageBody {
     return PageBody(level: header.level, header: header, runChecks: card?.fix == nil, card: card,
                     path: lookupPath(s), checks: checkRows(s), problemStep: p?.step,
                     lastRepairTitle: last.map { $0.epoch == nil ? "Last repair" : "Last repair \($0.ago)" } ?? "No repairs yet",
-                    lastRepairText: last?.text ?? "nice-dns has not had to repair anything.", repairs: repairs)
+                    lastRepairText: last?.text ?? "nice-dns has not had to repair anything.", repairs: repairs, differentVersion: s.update.result == .available)
 }
 
 /// The card's button for the fixing action `id`. While a repair runs it is

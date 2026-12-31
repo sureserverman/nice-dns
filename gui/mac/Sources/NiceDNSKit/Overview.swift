@@ -409,26 +409,14 @@ public func autoChecksOn(_ s: Status) -> Bool { s.controller.schedule == "loaded
 
 // MARK: Update row
 
-public enum UpdateButton: Equatable {
-    /// "Check for Update" (`update-check`).
-    case check
-    /// "Install…" (`update`).
-    case install
-}
-
-/// The update row.
+/// The updates row of Settings.
 public struct UpdateRowText: Equatable {
     public var title: String
     public var subtitle: String?
-    public var button: UpdateButton
-    /// The commit named in the subtitle, drawn in monospace.
-    public var commit: String?
 
-    public init(title: String, subtitle: String?, button: UpdateButton, commit: String?) {
+    public init(title: String, subtitle: String?) {
         self.title = title
         self.subtitle = subtitle
-        self.button = button
-        self.commit = commit
     }
 }
 
@@ -446,22 +434,14 @@ public func updateRowText(_ s: Status, now: UInt64) -> UpdateRowText {
         case (nil, let c?): lead = "Checked \(c)."
         case (nil, nil): lead = ""
         }
-        return UpdateRowText(title: "Up to date", subtitle: (lead + twice).trimmingCharacters(in: .whitespaces), button: .check, commit: nil)
+        return UpdateRowText(title: "Up to date", subtitle: (lead + twice).trimmingCharacters(in: .whitespaces))
     case .available?:
-        let commit = u.remoteCommit.map(shortCommit)
-        let found = checked.map { ", found \($0)" } ?? ""
-        let sub: String
-        switch (branch, commit) {
-        case (let b?, let c?): sub = "Branch \(b) is now at \(c)\(found)."
-        case (nil, let c?): sub = "The branch is now at \(c)\(found)."
-        case (let b?, nil): sub = "Branch \(b) has a different version\(found)."
-        case (nil, nil): sub = "The branch has a different version\(found)."
-        }
-        return UpdateRowText(title: "Update available", subtitle: sub, button: .install, commit: commit)
+        // That it exists is the banner's to say.
+        let sub = (checked.map { "Last checked \($0)." } ?? "") + twice
+        return UpdateRowText(title: "Updates", subtitle: sub.isEmpty ? nil : sub.trimmingCharacters(in: .whitespaces))
     default:
-        if u.neverChecked { return UpdateRowText(title: "Not checked yet", subtitle: nil, button: .check, commit: nil) }
-        return UpdateRowText(title: "Could not check for updates", subtitle: checked.map { "Last tried \($0)." },
-                             button: .check, commit: nil)
+        if u.neverChecked { return UpdateRowText(title: "Not checked yet", subtitle: nil) }
+        return UpdateRowText(title: "Could not check for updates", subtitle: checked.map { "Last tried \($0)." })
     }
 }
 
@@ -490,7 +470,6 @@ public func versionRowParts(_ s: Status) -> (title: String, subtitle: String, co
     var sub = "Branch \(branch)"
     var commit: String?
     if let c = s.install.sourceCommit, c != "unknown", !c.isEmpty { commit = shortCommit(c); sub += " at \(shortCommit(c))" }
-    else { sub += ", source commit unknown" }
     return (title, sub, commit)
 }
 
@@ -550,7 +529,8 @@ public func resultTitle(_ id: String, lines: [String]) -> String {
 }
 
 /// "{label} did not finish", with the sentence-case label the window's own buttons use.
-public func failedTitle(_ id: String) -> String {
+public func failedTitle(_ id: String, _ end: CommandEvent) -> String {
+    if foundSomething(id: id, end: end) { return "Not every check passed" }
     let label: String
     switch id {
     case "install": label = "Install"

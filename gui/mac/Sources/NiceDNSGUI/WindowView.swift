@@ -21,6 +21,7 @@ struct WindowView: View {
                     .frame(maxWidth: WindowView.contentMaxWidth + 80, alignment: .leading)
                     .frame(maxWidth: .infinity)
             }
+            .overlay(alignment: .bottom) { Toast(model: model) }
             if model.barVisible {
                 Divider()
                 ActionBar(model: model)
@@ -29,9 +30,6 @@ struct WindowView: View {
         .frame(minWidth: 680, minHeight: 560)
         // Drawn by the view itself, so the screenshot hook has it too.
         .background(Palette.window)
-        .overlay(alignment: .bottom) {
-            Toast(model: model).padding(.bottom, model.barVisible ? 70 : 0)
-        }
         .tint(Palette.accent)
         .sheet(item: model.question(in: .window)) { c in
             ConfirmSheet(model: model, confirm: c)
@@ -122,6 +120,8 @@ struct ConfirmSheet: View {
                 buttons(go: "Uninstall", enabled: typed == "uninstall") { model.run(Placement.uninstall) }
             case .reinstall(let c):
                 Text("Reinstall nice-dns?").font(.title3.bold())
+                Text("The new stack is prepared first; the running one is replaced only when it is ready, and comes back if anything fails.")
+                    .fixedSize(horizontal: false, vertical: true)
                 Picker("Tor proxy", selection: $variant) { Text("haproxy").tag("haproxy"); Text("socat").tag("socat") }
                 Picker("Pi-hole image", selection: $pihole) { Text("standard").tag("standard"); Text("hardened").tag("hardened") }
                 TextField("Branch", text: $branch).textFieldStyle(.roundedBorder)
@@ -136,7 +136,7 @@ struct ConfirmSheet: View {
                 buttons(go: "Reinstall", enabled: true) { model.run(Placement.reinstall) }
             case .update(let commit):
                 Text("Install the update?").font(.title3.bold())
-                Text("A different version is available" + (commit.map { ": " + shortCommit($0) } ?? "") + ". The branch's current commit is installed like a reinstall.")
+                Text("The branch's commit\(commit.map { " " + shortCommit($0) } ?? "") is installed like a reinstall, with the recorded choices. The stack restarts.")
                     .fixedSize(horizontal: false, vertical: true)
                 buttons(go: "Install", enabled: true, cancel: "Not now") { model.run(Placement.update) }
             case .switchTo(let id):
