@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nice_dns_core::actions;
-use nice_dns_core::level::{self, CheckRow, Hero, Level, Node, NodeId, Repair, Severity, UpdateRow};
+use nice_dns_core::level::{self, CheckRow, Hero, Level, Node, NodeId, Repair, Severity};
 use nice_dns_core::model::{self, Status, View};
 use nice_dns_core::problem::{self, Problem};
 use nice_dns_core::words::{self, selector, Selector, PIHOLE, PROXY};
@@ -54,8 +54,8 @@ pub struct Body {
     /// The newest repair: "Last repair 1 h ago" and what it was.
     pub last_repair: (String, String),
     pub repairs: Vec<Repair>,
-    /// The update row: the one place of `update-check` and `update`.
-    pub update: UpdateRow,
+    /// The banner says so, the one place of `update`.
+    pub different_version: bool,
     pub setup: Setup,
     /// The window's accessible description; not drawn.
     pub subtitle: String,
@@ -123,6 +123,8 @@ pub struct Setup {
     /// Under the two selectors.
     pub stack_note: &'static str,
     pub version: VersionRow,
+    /// The row of `update-check`: title and subtitle.
+    pub updates: (String, String),
     /// `helper installed no`: the only time the helper is mentioned.
     pub helper_missing: bool,
     pub maintenance: Vec<Maint>,
@@ -208,6 +210,20 @@ fn version_row(s: &Status) -> VersionRow {
         (None, None) => "Branch unknown".into(),
     };
     VersionRow { title, subtitle, details: build_details(s) }
+}
+
+/// What the last check said, but not that it found a different version: only
+/// the banner on the page does.
+fn updates(s: &Status, different: bool, now: u64) -> (String, String) {
+    let u = level::update_row(s, now);
+    if !different {
+        return (u.title.into(), u.subtitle);
+    }
+    let mut said: Vec<String> = s.update.checked_at.map(|t| format!("Last checked {}.", level::ago(t, now))).into_iter().collect();
+    if s.update.auto.as_deref() != Some("stopped") {
+        said.push("nice-dns checks twice a day.".into());
+    }
+    ("Updates".into(), said.join(" "))
 }
 
 /// The card's button for the fixing action `id`. While a repair runs it is
@@ -313,6 +329,7 @@ fn body(s: &Status, now: u64) -> Body {
     let on = s.bridges.mode.as_deref() != Some("off");
     let auto = s.controller.schedule.as_deref() == Some("loaded");
     let maint = |id, title, subtitle, button, destructive| Maint { id, title, subtitle, button, destructive };
+    let different_version = level::update_row(s, now).button == "update";
     let problem_step = problem.as_ref().and_then(|p| p.step);
     let card = problem.map(|p| card(p, &header.title, now));
     Body {
@@ -342,12 +359,13 @@ fn body(s: &Status, now: u64) -> Body {
         },
         last_repair: last_repair(&repairs),
         repairs,
-        update: level::update_row(s, now),
+        different_version,
         setup: Setup {
             proxy: selector(PROXY, &i.variant),
             pihole: selector(PIHOLE, &i.pihole),
             stack_note: STACK_NOTE,
             version: version_row(s),
+            updates: updates(s, different_version, now),
             helper_missing: s.helper.installed == Some(false),
             maintenance: vec![
                 maint("restart", "Restart everything", "Tor reconnects in about a minute.", "Restart", false),
@@ -480,7 +498,7 @@ mod tests {
         assert!(b.path[1..].iter().all(|n| n.state == NodeState::Ok));
         assert_eq!(b.last_repair, ("Last repair 1 h ago".into(), "Moved back to the Cloudflare onion route".into()));
         assert!(b.bridges.on);
-        assert_eq!(b.update.title, "Not checked yet");
+        assert_eq!(b.setup.updates.0, "Not checked yet");
         assert!(b.auto_checks.on);
         assert_eq!(b.repairs.len(), 2);
         assert!(b.unreadable.is_empty());
@@ -634,11 +652,12 @@ mod tests {
     }
 
     #[test]
-    fn window_update_fixture_offers_install_in_the_update_row() {
+    fn window_only_the_banner_says_that_a_different_version_exists() {
         let b = body_for(UPDATE);
-        assert_eq!((b.update.title, b.update.button, b.update.suggested), ("Update available", "update", true));
-        assert_eq!(b.update.subtitle, "Branch main is now at 0f6a6e7c3d2b, found just now.");
+        assert!(b.different_version);
+        assert_eq!(b.setup.updates, ("Updates".into(), "Last checked just now. nice-dns checks twice a day.".into()));
         assert_eq!(b.level, Level::Ok, "an available update is no status problem");
+        assert!(!body_for(INSTALLED).different_version);
     }
 
     #[test]
@@ -736,7 +755,7 @@ mod tests {
     #[test]
     fn window_the_four_selector_actions_are_in_no_button_list() {
         let b = body_for(INSTALLED);
-        let buttons: Vec<&str> = ["health-run", b.update.button]
+        let buttons: Vec<&str> = ["health-run", "update-check"]
             .into_iter()
             .chain(b.setup.maintenance.iter().map(|m| m.id))
             .chain(["show-password-path", "open-admin", "failures"])
@@ -775,10 +794,9 @@ mod tests {
         let b = body_for(INSTALLED);
         assert!(b.run_checks);
         out.push(("the headline".into(), "health-run"));
-        out.push(("the update row".into(), b.update.button));
-        // `update` takes the update row's place when a different version is there.
-        let avail = body_for(UPDATE);
-        out.push(("the update row".into(), avail.update.button));
+        out.push(("the update check's row".into(), "update-check"));
+        assert!(!b.different_version && body_for(UPDATE).different_version);
+        out.push(("the banner".into(), "update"));
         out.extend(BRIDGES_ACTIONS.iter().map(|id| ("the bridges switch".to_string(), *id)));
         out.extend(["show-password-path", "open-admin"].map(|id| ("the Pi-hole admin row".to_string(), id)));
         out.extend(AUTO_ACTIONS.iter().map(|id| ("the automatic-checks switch".to_string(), *id)));
@@ -829,6 +847,6 @@ mod tests {
             &format!("update\tresult\tcurrent\nupdate\tchecked_at\t{}\n", NOW - 7200),
             1,
         );
-        assert_eq!(body_for(&scheduled).update.subtitle, "Branch main, checked 2 h ago. nice-dns checks twice a day.");
+        assert_eq!(body_for(&scheduled).setup.updates.1, "Branch main, checked 2 h ago. nice-dns checks twice a day.");
     }
 }

@@ -165,6 +165,29 @@ fn page_every_check_is_under_one_step_or_in_the_last_group() {
     }
 }
 
+/// Drawn, over the page and Settings together: every action has one place,
+/// and only the banner says that a different version exists.
+#[test]
+fn page_and_settings_offer_each_action_once_and_the_banner_alone_the_update() {
+    let table = std::fs::read_to_string(fixtures().join("../actions.tsv")).unwrap();
+    let every: Vec<&str> = table.lines().skip(1).filter_map(|l| l.split('\t').next()).filter(|id| *id != "install").collect();
+    for (fixture, different) in [("status-installed.tsv", false), ("status-update-available.tsv", true)] {
+        let p = probe_page("health-run", fixture, 0, "1794251940");
+        let of = |group: &str| p.at(group).split_once(": ").unwrap().1.split(',').map(str::to_string).collect::<Vec<_>>();
+        let (page, settings) = (of("offers page"), of("offers settings"));
+        for id in &every {
+            let want = usize::from(*id != "update" || different);
+            let n = page.iter().chain(&settings).filter(|x| x == id).count();
+            assert_eq!(n, want, "{fixture}: {id} is offered {n} times:\n{}", p.out);
+        }
+        for id in ["proxy-socat", "pihole-hardened", "update-check", "restart", "reinstall", "uninstall"] {
+            assert!(settings.iter().any(|x| x == id), "{fixture}: {id} is not in Settings:\n{}", p.out);
+        }
+        assert!(!settings.iter().any(|x| x == "update"), "{fixture}: the update is in Settings:\n{}", p.out);
+        assert_eq!(p.at("text").matches("A different version is available").count(), usize::from(different), "{}", p.out);
+    }
+}
+
 /// Each unchanged fixture of `problems.tsv`, drawn: the page holds the shared
 /// text, a running repair with its elapsed time, and one button that fixes it.
 #[test]

@@ -402,7 +402,7 @@ fn probe_report(ui: &window::Ui, when: &str) -> String {
     let mut switch = "none".to_string();
     ui.walk(&mut |w| {
         let name = w.widget_name();
-        if name == "bridges" || name == "auto-checks" || name.starts_with("fix-") || name.starts_with("selector-") || actions::lookup(&name).is_some() {
+        if name == "bridges" || name == "auto-checks" || name.starts_with("fix-") || name.starts_with("selector-") || offers_action(w, &name) {
             controls += 1;
             if !w.is_sensitive() {
                 disabled += 1;
@@ -499,6 +499,32 @@ fn probe_steps(ui: Rc<window::Ui>, app: adw::Application, c: Rc<Cell<i32>>) {
     });
 }
 
+/// A widget that offers action `name`: a hidden banner offers nothing.
+fn offers_action(w: &gtk4::Widget, name: &str) -> bool {
+    actions::lookup(name).is_some() && w.downcast_ref::<adw::Banner>().is_none_or(|b| b.is_revealed())
+}
+
+/// The actions the page and Settings offer by a control of their own (the
+/// card's button is a shortcut), `,` between two.
+fn offers(ui: &window::Ui) -> (String, String) {
+    let (mut page, mut settings) = (Vec::new(), Vec::new());
+    ui.walk(&mut |w| {
+        let name = w.widget_name();
+        let out = if w.ancestor(adw::PreferencesPage::static_type()).is_some() { &mut settings } else { &mut page };
+        match name.as_str() {
+            "bridges" => out.extend(page::BRIDGES_ACTIONS.map(String::from)),
+            "auto-checks" => out.extend(page::AUTO_ACTIONS.map(String::from)),
+            n if offers_action(w, n) => out.push(n.into()),
+            n => {
+                if let Some(sel) = n.strip_prefix("selector-").and_then(|k| [words::PROXY, words::PIHOLE].into_iter().find(|s| s.kind == k)) {
+                    out.extend(sel.actions.map(String::from));
+                }
+            }
+        }
+    });
+    (page.join(","), settings.join(","))
+}
+
 /// The value a selector (`proxy` or `pihole`) shows, or `none`.
 fn selector_value(ui: &window::Ui, kind: &str) -> String {
     let want = format!("selector-{kind}");
@@ -561,6 +587,9 @@ fn run_probe(id: String) -> ExitCode {
         glib::timeout_add_local_once(Duration::from_millis(500), move || {
             println!("{}", probe_report(&ui, "before"));
             println!("text: {}", page_text(&ui));
+            let (page, settings) = offers(&ui);
+            println!("offers page: {page}");
+            println!("offers settings: {settings}");
             let redraw = std::env::var("NICE_DNS_GUI_PROBE_REDRAW").is_ok_and(|v| v == "1");
             match words::selector_for(&id) {
                 None if id == "steps" => probe_steps(ui, app, c),

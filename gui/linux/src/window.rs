@@ -18,7 +18,7 @@ use crate::action_bar::Bar;
 use crate::log_pane::LogPane;
 use crate::page::{open_step, read_page, step_name, Body, Card, Check, Page, Setup, AUTO_ACTIONS, BRIDGES_ACTIONS, INSTALL_ACTION};
 use nice_dns_core::actions::{self, Choices};
-use nice_dns_core::level::{self, Level, NodeId, Severity, Tint, UpdateRow};
+use nice_dns_core::level::{self, Level, NodeId, Severity, Tint};
 use nice_dns_core::model::Status;
 use nice_dns_core::runner::{self, Event, Exit, Stream};
 use nice_dns_core::steps;
@@ -42,6 +42,8 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     /// The page.
     scroll: gtk::ScrolledWindow,
+    /// Says that a different version is available, and offers it.
+    banner: adw::Banner,
     /// Opens Settings; there only while a stack is installed.
     gear: gtk::Button,
     /// Settings, kept while closed: it is drawn with the page.
@@ -49,7 +51,7 @@ pub struct Ui {
     settings_page: RefCell<Option<adw::PreferencesPage>>,
     /// What Settings shows now, so that a status read which changes only the
     /// page leaves an open dialog alone.
-    settings_shown: RefCell<Option<(Setup, UpdateRow, bool)>>,
+    settings_shown: RefCell<Option<(Setup, bool)>>,
     /// The card's repair line: its time alone changes at every read.
     repair_line: RefCell<Option<gtk::Label>>,
     narrow: Cell<bool>,
@@ -123,6 +125,8 @@ impl Ui {
         gear.set_widget_name("settings");
         gear.update_property(&[gtk::accessible::Property::Label("Settings")]);
         header.pack_end(&gear);
+        let banner = adw::Banner::builder().title("A different version is available").button_label("Install\u{2026}").build();
+        banner.set_widget_name("update");
         let settings = adw::PreferencesDialog::builder().title("Settings").content_width(600).build();
 
         let pane = LogPane::new();
@@ -132,6 +136,7 @@ impl Ui {
         toasts.set_child(Some(&scroll));
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
+        view.add_top_bar(&banner);
         view.set_content(Some(&toasts));
         view.add_bottom_bar(&bar.widget);
 
@@ -149,6 +154,7 @@ impl Ui {
         let ui = Rc::new(Ui {
             window,
             scroll,
+            banner,
             gear,
             settings,
             settings_page: RefCell::new(None),
@@ -188,6 +194,12 @@ impl Ui {
         ui.bar.connect_opened(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.pane.scroll_to_end();
+            }
+        });
+        let weak = Rc::downgrade(&ui);
+        ui.banner.connect_button_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.act("update");
             }
         });
         let weak = Rc::downgrade(&ui);
@@ -757,6 +769,8 @@ impl Ui {
         self.repair_line.borrow_mut().take();
         let installed = matches!(page, Page::Installed(_));
         self.gear.set_visible(installed);
+        self.banner.set_revealed(matches!(&page, Page::Installed(b) if b.different_version));
+        self.banner.set_sensitive(!self.busy.get());
         if !installed && self.settings.is_ancestor(&self.window) {
             self.settings.close();
         }
@@ -1236,7 +1250,7 @@ impl Ui {
 
     /// Draw Settings again, open or closed, when something in it changed.
     fn render_settings(self: &Rc<Self>, b: &Body) {
-        let now = (b.setup.clone(), b.update.clone(), self.busy.get());
+        let now = (b.setup.clone(), self.busy.get());
         if self.settings_shown.borrow().as_ref() == Some(&now) {
             return;
         }
@@ -1260,7 +1274,12 @@ impl Ui {
         });
         row.add_suffix(&copy);
         version.add(&row);
-        version.add(&self.update_row(&b.update));
+        let (title, subtitle) = &s.updates;
+        let r = adw::ActionRow::builder().title(title.as_str()).subtitle(subtitle.as_str()).use_markup(false).subtitle_lines(0).build();
+        let check = self.action_button("update-check", "Check now");
+        check.set_valign(gtk::Align::Center);
+        r.add_suffix(&check);
+        version.add(&r);
         if s.helper_missing {
             let r = adw::ActionRow::builder()
                 .title("Root helper is missing")
@@ -1290,15 +1309,6 @@ impl Ui {
         }
         self.settings.add(&page);
         *self.settings_shown.borrow_mut() = Some(now);
-    }
-
-    fn update_row(self: &Rc<Self>, u: &UpdateRow) -> adw::ActionRow {
-        let r = adw::ActionRow::builder().title(u.title).subtitle(hex_markup(&u.subtitle)).use_markup(true).subtitle_lines(0).build();
-        let btn = self.action_button(u.button, u.button_label);
-        btn.set_valign(gtk::Align::Center);
-        btn.add_css_class(if u.suggested { "suggested-action" } else { "flat" });
-        r.add_suffix(&btn);
-        r
     }
 
     /// The Proxy or Pi-hole selector: a combo row, disabled while an action
