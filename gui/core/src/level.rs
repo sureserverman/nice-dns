@@ -72,6 +72,17 @@ impl NodeId {
             _ => None,
         }
     }
+
+    /// Its word in the `path_node` column.
+    pub fn id(self) -> &'static str {
+        match self {
+            NodeId::Computer => "computer",
+            NodeId::Pihole => "pihole",
+            NodeId::Unbound => "unbound",
+            NodeId::Tor => "tor",
+            NodeId::Resolver => "resolver",
+        }
+    }
 }
 
 /// How bad an unhealthy check is.
@@ -135,7 +146,7 @@ fn parse_table(text: &'static str) -> Result<Vec<CheckDef>, String> {
     Ok(out)
 }
 
-fn table() -> &'static [CheckDef] {
+pub(crate) fn table() -> &'static [CheckDef] {
     static CHECKS: OnceLock<Vec<CheckDef>> = OnceLock::new();
     CHECKS.get_or_init(|| parse_table(TABLE).expect("gui/share/checks.tsv is well-formed"))
 }
@@ -145,7 +156,7 @@ pub fn known(name: &str) -> Option<&'static CheckDef> {
     table().iter().find(|d| d.id == name && d.id != "*")
 }
 
-fn wildcard() -> &'static CheckDef {
+pub(crate) fn wildcard() -> &'static CheckDef {
     table().iter().find(|d| d.id == "*").expect("checked at load")
 }
 
@@ -161,7 +172,7 @@ pub struct Resolved {
     value: &'static str,
 }
 
-fn resolve(name: &str) -> Resolved {
+pub(crate) fn resolve(name: &str) -> Resolved {
     match known(name) {
         Some(d) => Resolved {
             group: d.group,
@@ -263,13 +274,13 @@ impl Level {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Health {
+pub(crate) enum Health {
     Healthy,
     Unhealthy,
     Indeterminate,
 }
 
-fn health(o: &Obs) -> Health {
+pub(crate) fn health(o: &Obs) -> Health {
     match o.verdict.as_str() {
         "healthy" => Health::Healthy,
         "unhealthy" => Health::Unhealthy,
@@ -285,15 +296,15 @@ fn severity(o: &Obs) -> Severity {
     }
 }
 
-fn routes(s: &Status) -> impl Iterator<Item = &Obs> {
+pub(crate) fn routes(s: &Status) -> impl Iterator<Item = &Obs> {
     s.obs.iter().filter(|o| o.name.starts_with("route:"))
 }
 
-fn no_route_answers(s: &Status) -> bool {
+pub(crate) fn no_route_answers(s: &Status) -> bool {
     routes(s).next().is_some() && routes(s).all(|o| health(o) == Health::Unhealthy)
 }
 
-fn verdict_fails_the_chain(s: &Status) -> bool {
+pub(crate) fn verdict_fails_the_chain(s: &Status) -> bool {
     // `FAIL [chain-resolves]`: the chain itself did not answer. An
     // INDETERMINATE verdict is no known failure.
     s.controller.verdict.as_deref().is_some_and(|v| v.starts_with("FAIL") && v.contains("chain-resolves"))
@@ -687,7 +698,7 @@ fn route_caption(route: &str) -> &'static str {
     }
 }
 
-fn route_name(id: &str) -> String {
+pub(crate) fn route_name(id: &str) -> String {
     known(&format!("route:{id}")).map_or_else(|| id.to_string(), |d| d.name.to_string())
 }
 

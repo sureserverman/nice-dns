@@ -1,0 +1,45 @@
+schema	nice-dns-status/1
+install	installed	yes
+install	generation	20261109T180318Z-nogit0000000
+install	source_commit	unknown
+install	branch	main
+install	variant	socat
+install	pihole	standard
+install	platform	linux
+install	lock	sha256:90abe9101eaa5c5396223f9e60167dd4f4a9717abffb1ba5c4758f712a068e99
+controller	mode	active
+controller	last_pass	1794251828
+controller	verdict	FAIL [runtime container:tor-socat route:cloudflare-onion route:cloudflare-exit route:quad9-exit route:cloudflare-legacy unbound] indeterminate=(proxy)
+controller	stale	no
+controller	schedule	loaded
+obs	runtime	unhealthy	104	containers-missing: tor-socat (running: pi-hole unbound)
+obs	container:pi-hole	healthy	149	running: health healthy restarts 0
+obs	container:unbound	healthy	117	running: health healthy restarts 0
+obs	container:tor-socat	unhealthy	121	exited: rc 137 restarts 0
+obs	proxy	indeterminate	93	unknown: tor-socat generation not readable
+obs	dns-owner	healthy	7	/etc/resolv.conf: nameserver 127.0.0.1 only
+obs	install-drift	healthy	28	generation 20261109T180318Z-nogit0000000; the quadlets declare :53 on loopback only
+obs	local-service	healthy	97	pi.hole A 0.0.0.0 from 127.0.0.1#53
+obs	filtering	healthy	35	doubleclick.net sinkholed to 0.0.0.0 at 127.0.0.1#53
+obs	local-cache	healthy	34	Pi-hole at 127.0.0.1#53 answered cloudflare.com NOERROR (A 104.16.133.229 104.16.132.229); a local answer may be cached or stale and is not upstream health
+obs	route:cloudflare-onion	unhealthy	0	proxy container tor-socat is not running
+obs	route:cloudflare-exit	unhealthy	0	proxy container tor-socat is not running
+obs	route:quad9-exit	unhealthy	0	proxy container tor-socat is not running
+obs	route:cloudflare-legacy	unhealthy	0	proxy container tor-socat is not running
+obs	unbound	unhealthy	5012	route: probe-route exit 1: no answer over the current route
+route	selected	cloudflare-onion	73
+bridges	mode	on
+bridges	count	7
+bridges	last_refresh	never
+update	result	unknown	never-checked
+update	auto	loaded
+helper	path	/usr/libexec/nice-dns-helper
+helper	installed	yes
+helper	version	0.1.1
+admin	url	http://localhost:8880/admin
+admin	password_path	/home/user/.local/state/nice-dns/secrets/pihole/pihole_webpassword
+recent	1794247747	route:cloudflare-onion	requested
+recent	1794247750	route:cloudflare-onion	acknowledged
+recent	1794247806	route:cloudflare-onion	ready
+recent	1794251820	runtime	requested
+recent	1794251826	runtime	acknowledged

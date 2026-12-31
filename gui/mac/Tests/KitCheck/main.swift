@@ -28,16 +28,18 @@ let fixtures = share.appendingPathComponent("fixtures", isDirectory: true)
 
 /// The exit code `nice-dns status --tsv` gives with each fixture.
 let expectedExit: [String: Int32] = [
+    "status-down.tsv": 0,
     "status-installed.tsv": 0,
     "status-not-installed.tsv": 1,
+    "status-repairing.tsv": 0,
     "status-stale.tsv": 0,
     "status-update-available.tsv": 0,
 ]
 
 let names = ((try? FileManager.default.contentsOfDirectory(atPath: fixtures.path)) ?? [])
-    .filter { $0.hasSuffix(".tsv") }
+    .filter { $0.hasPrefix("status-") && $0.hasSuffix(".tsv") }
     .sorted()
-check("fixtures found in \(fixtures.path)", !names.isEmpty, "no *.tsv")
+check("fixtures found in \(fixtures.path)", !names.isEmpty, "no status-*.tsv")
 for known in expectedExit.keys.sorted() {
     check("fixture \(known) is there", names.contains(known))
 }
@@ -504,6 +506,37 @@ do {
           && refused(header + "\n" + good.replacingOccurrences(of: "down", with: "bad")) && refused(header + "\nx\tg\tn\t\tdown\th\t\tm\t\t\n"))
 } catch {
     check("the check tables read", false, "\(error)")
+}
+
+// The problem card says the words gui/core says: gui/share/fixtures/problems.tsv.
+// `change` alters the fixture first: rows joined by " ;; ", their fields by "|";
+// a row replaces the one with its first two fields, or goes to the end.
+func changed(_ text: String, _ change: String) -> String {
+    var lines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+    for c in change.components(separatedBy: " ;; ") where !c.isEmpty {
+        let new = c.replacingOccurrences(of: "|", with: "\t")
+        func key(_ l: String) -> [String] { Array(l.components(separatedBy: "\t").prefix(2)) }
+        if let i = lines.firstIndex(where: { key($0) == key(new) }) { lines[i] = new } else { lines.append(new) }
+    }
+    return lines.joined(separator: "\n") + "\n"
+}
+do {
+    let table = try String(contentsOf: fixtures.appendingPathComponent("problems.tsv"), encoding: .utf8)
+    let cases = table.components(separatedBy: "\n").dropFirst().filter { !$0.isEmpty }
+    check("problems.tsv has cases", cases.count > 30, "\(cases.count)")
+    for (i, line) in cases.enumerated() {
+        let f = line.components(separatedBy: "\t")
+        let text = try String(contentsOf: fixtures.appendingPathComponent(f[0]), encoding: .utf8)
+        let now = UInt64(f[2])!
+        let s = try Status.parse(changed(text, f[1]))
+        let p = problem(s, now: now)
+        let got = [p?.title, p?.meaning, p?.repair?.line(now: now), p?.fix, p?.step?.rawValue].map { $0 ?? "" }
+        check("problem case \(i + 1): \(f[3].isEmpty ? "none" : f[3])", f.count == 8 && got == Array(f[3...]), "want \(f[3...]), got \(got)")
+        let fine = [.ok, .waiting].contains(Level.of(s)) || s.install.installed == false
+        check("problem case \(i + 1) agrees with the level", (p == nil) == fine)
+    }
+} catch {
+    check("problems.tsv reads", false, "\(error)")
 }
 
 // The level, first match wins (spec section 3).
